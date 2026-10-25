@@ -1261,9 +1261,12 @@ static void photos_scan(void)
             lv_img_header_t hdr;
             snprintf(cand, sizeof cand, "A:%s", g.gl_pathv[i]);
             /* A full-size phone photo decodes to ~48MB and would blow
-             * LV_MEM_SIZE, so refuse it here rather than at draw time. */
+             * LV_MEM_SIZE, so refuse it here rather than at draw time.
+             * Budget per cache slot, not per photo: the image cache keeps
+             * several decoded photos alive at once, so a ceiling of the
+             * whole heap is no ceiling at all. */
             if (lv_img_decoder_get_info(cand, &hdr) != LV_RES_OK ||
-                (long)hdr.w * hdr.h * 4 >= 6L * 1024 * 1024) {
+                (long)hdr.w * hdr.h * 4 >= (long)LV_MEM_SIZE / 4) {
                 printf("photo: skipping %s, too large to decode\n", g.gl_pathv[i]);
                 continue;
             }

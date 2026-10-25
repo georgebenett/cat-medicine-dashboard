@@ -49,7 +49,11 @@
 #define LV_MEM_CUSTOM 0
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
-    #define LV_MEM_SIZE (8U * 1024U * 1024U)
+    /*This heap is almost entirely decoded photos - the draw buffers are
+     *static and the fonts are const. 8MB was too tight for the widest
+     *photo (889x666 = 2.4MB) once the cache held more than one; the Pi has
+     *~290MB free, so the headroom is cheaper than the white card was.*/
+    #define LV_MEM_SIZE (16U * 1024U * 1024U)
 
     /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
     #define LV_MEM_ADR 0     /*0: unused*/
@@ -144,7 +148,12 @@
  *With complex image decoders (e.g. PNG or JPG) caching can save the continuous open/decode of images.
  *However the opened images might consume additional RAM.
  *0: to disable caching*/
-#define LV_IMG_CACHE_DEF_SIZE 6
+/*4, not 6: a cached photo is 1.3-2.4MB decoded, so six of them filled the old
+ *8MB heap and every decode after that failed with "memory allocation failed" -
+ *which draws as a blank white card. Four is what is on screen at once (the
+ *photo plus the pill and weather icons) with a slot spare, so nothing
+ *re-decodes per frame, and the photos cannot occupy more than two slots.*/
+#define LV_IMG_CACHE_DEF_SIZE 4
 
 /*Number of stops allowed per gradient. Increase this to allow more stops.
  *This adds (sizeof(lv_color_t) + 1) bytes per additional stop*/
