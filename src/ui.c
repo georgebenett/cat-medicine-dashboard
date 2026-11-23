@@ -69,14 +69,16 @@ LV_FONT_DECLARE(font_clock_60);
 /* The stack sums to exactly BODY_H - change one and change another. The
  * clock takes the space: at arm's length across a room the time is the
  * thing being read, and 40px was not carrying that far. */
-#define STATUS_H  144
+#define STATUS_H  128
 #define BTNS_H    108
-#define CLOCK_H   176
-#define WEEK_H    200
+#define CLOCK_H   148
+#define WEEK_H    172
+#define VAC_H     56
 #define STATUS_Y  0
 #define BTNS_Y    (STATUS_H + CARD_GAP)
 #define CLOCK_Y   (BTNS_Y + BTNS_H + CARD_GAP)
 #define WEEK_Y    (CLOCK_Y + CLOCK_H + CARD_GAP)
+#define VAC_Y     (WEEK_Y + WEEK_H + CARD_GAP)
 #define EDGE_W   40      /* swipe-from-here strip */
 #define RAIL_SECS 30     /* auto-hide */
 #define HOME_SECS 30     /* idle on any other screen -> back to Today */
@@ -744,6 +746,7 @@ static lv_obj_t *card_status, *lbl_status, *lbl_status_sub;
 static lv_obj_t *status_dot, *btn_dose, *lbl_btn_dose, *icon_dose, *week_wd[7];
 static lv_obj_t *lbl_week_no, *lbl_home_clock, *pop_event;
 static lv_obj_t *lbl_home_date, *wx_img, *lbl_wx_temp, *lbl_wx_desc;
+static lv_obj_t *lbl_vac;
 static lv_obj_t *card_week, *card_transit, *lbl_trip[SHOW_TRIPS];
 static int overdue_now;
 static daycell_t week_cell[7], cal_cell[42];
@@ -1473,6 +1476,10 @@ static void build_home(lv_obj_t *s)
         lv_obj_align(lbl_wx_temp, LV_ALIGN_RIGHT_MID, -100, -(blk - ht) / 2);
         lv_obj_align(lbl_wx_desc, LV_ALIGN_RIGHT_MID, -100,  (blk - hw) / 2);
     }
+
+    lv_obj_t *vc = box(s, RIGHT_X, VAC_Y, RIGHT_W, VAC_H, C_SURF1, 20);
+    lbl_vac = text(vc, 0, 0, "", &lv_font_montserrat_28, C_TEXT);
+    lv_obj_center(lbl_vac);
 
     lv_obj_t *wk = box(s, RIGHT_X, WEEK_Y, RIGHT_W, WEEK_H, C_SURF1, 20);
     card_week = wk;
@@ -2254,6 +2261,20 @@ static void refresh_home(const struct tm *t, long today)
     }
 }
 
+/* Countdown to 31 Dec 15:30 local, called every second from ui_tick.
+ * ponytail: year hardcoded, bump it (or move to cat_cfg.txt) for the next trip. */
+static void refresh_vacation(void)
+{
+    struct tm go = { .tm_year = 2026 - 1900, .tm_mon = 11, .tm_mday = 31,
+                     .tm_hour = 15, .tm_min = 30, .tm_isdst = -1 };
+    long left = (long)difftime(mktime(&go), time(NULL));
+    if (left > 0)
+        lv_label_set_text_fmt(lbl_vac, LV_SYMBOL_PLAY "  Vacation in  %ldd %02ldh %02ldm %02lds",
+                              left / 86400, left % 86400 / 3600, left % 3600 / 60, left % 60);
+    else
+        lv_label_set_text(lbl_vac, "Vacation time!");
+}
+
 static void refresh_calendar(long today)
 {
     char buf[1024];
@@ -2472,6 +2493,8 @@ void ui_tick(void)
      * set in refresh_home along with everything else. */
     if (status_dot && overdue_now)
         lv_obj_set_style_bg_opa(status_dot, blink_on ? LV_OPA_COVER : LV_OPA_30, 0);
+
+    if (cur_screen == 0) refresh_vacation();
 
     if (jumped || t.tm_min != last_min) {
         last_min = t.tm_min;
