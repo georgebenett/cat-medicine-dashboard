@@ -183,9 +183,16 @@ def hhmm(s, dflt):
         return dflt
 
 
+def away():
+    """31 Dec - 6 Feb the panel is manual lights only: same window as ui.c.
+    hue_auto stays set in cat_cfg.txt, so the curve resumes on its own after.
+    CAT_AWAY=1 forces it, to preview."""
+    return bool(os.environ.get('CAT_AWAY')) or '2026-12-31' <= datetime.now().strftime('%Y-%m-%d') <= '2027-02-06'
+
+
 def auto_cfg():
     return {
-        'on':    int(cfg('hue_auto', '0')),
+        'on':    0 if away() else int(cfg('hue_auto', '0')),
         'room':  cfg('hue_auto_room', 'Hallway'),
         'from':  hhmm(cfg('hue_auto_from', '07:00'), 7 * 60),
         'to':    hhmm(cfg('hue_auto_to', '22:00'), 22 * 60),

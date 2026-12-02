@@ -1976,7 +1976,7 @@ static void refresh_lights(void)
     /* Cards divide the body evenly, so the screen is full whether the
      * bridge reports one room or four. Only redone when the count moves. */
     if (sig != laid_out_rooms) {
-        int h = (LIGHTS_H - (nv - 1) * CARD_GAP) / nv;
+        int h = ((away ? BODY_H : LIGHTS_H) - (nv - 1) * CARD_GAP) / nv;   /* no auto bar when away */
         for (int i = 0; i < MAX_ROOMS; i++) {
             if (i < n_rooms && slot[i] >= 0) {
                 lv_obj_set_size(room_row[i].card, BODY_W, h);
@@ -2416,6 +2416,8 @@ static void away_apply(void)
     int a = away_now();
     if (a == away && edge_strip) return;
     away = a;
+    if (away) lv_obj_add_flag(btn_auto, LV_OBJ_FLAG_HIDDEN);   /* fully manual */
+    else      lv_obj_clear_flag(btn_auto, LV_OBJ_FLAG_HIDDEN);
     if (away) { rail_hide(); lv_obj_add_flag(edge_strip, LV_OBJ_FLAG_HIDDEN); }
     else        lv_obj_clear_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
     laid_out_rooms = -1;
