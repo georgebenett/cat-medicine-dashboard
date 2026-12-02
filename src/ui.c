@@ -2186,7 +2186,7 @@ static void refresh_clean(void)
         lv_obj_set_pos(vac_btn[i], (i % 2) * (w + CARD_GAP), VAC_GRID_Y + (i / 2) * (h + CARD_GAP));
         lv_obj_clear_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN);
         char buf[40];
-        snprintf(buf, sizeof buf, "Clean %s", clean_room[i].name);
+        snprintf(buf, sizeof buf, "Clean %.24s", clean_room[i].name);
         for (char *p = buf + 6; *p; p++) *p = (char)tolower((unsigned char)*p);
         lv_label_set_text(lv_obj_get_child(vac_btn[i], 0), buf);
     }
