@@ -5,6 +5,7 @@
   roborock.cmd   commands, one per line, consumed      (UI writes)
 
     clean <segment id>    stop whatever it is doing, then clean that room
+    all                   stop, then clean the whole home
     stop                  stop where it is
     dock                  stop, then go home
 
@@ -12,7 +13,7 @@ Needs python-roborock in a venv (see README) and one `roborock login`, which
 caches the account in ~/.roborock. Control is over the LAN, with the cloud as
 the library's own fallback. Rooms come from cat_cfg.txt:
 
-    roborock_rooms=Kitchen:17,Bedroom:20,Bathroom:23,Living room:22
+    roborock_rooms=Kitchen:17,Bedroom:20,Bathroom:23,Living room:22,...
 
 Segment ids come from `roborock home --device_id ...`.
 """
@@ -24,7 +25,8 @@ from hue import cfg   # chdirs to the project root and reads cat_cfg.txt
 from roborock.cli import RoborockContext, DeviceConnectionManager
 
 ROOMS = [r.rsplit(':', 1) for r in cfg(
-    'roborock_rooms', 'Kitchen:17,Bedroom:20,Bathroom:23,Living room:22').split(',')]
+    'roborock_rooms', 'Kitchen:17,Bedroom:20,Bathroom:23,Living room:22,'
+    'Guest bedroom:21,Balcony:16,Default:19').split(',')]
 STATE, CMD = 'roborock.txt', 'roborock.cmd'
 EVERY = 5.0
 
@@ -62,12 +64,15 @@ async def run(dev):
     last = 0.0
     while True:
         for c in take_commands():
-            if c[0] in ('clean', 'dock', 'stop'):
+            if c[0] in ('clean', 'all', 'dock', 'stop'):
                 await command.send('app_stop')
             if c[0] == 'clean':
                 await asyncio.sleep(2)
                 await command.send('app_segment_clean',
                                    [{'segments': [int(c[1])], 'repeat': 1}])
+            elif c[0] == 'all':
+                await asyncio.sleep(2)
+                await command.send('app_start')
             elif c[0] == 'dock':
                 await asyncio.sleep(2)
                 await command.send('app_charge')

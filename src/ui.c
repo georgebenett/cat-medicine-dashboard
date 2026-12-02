@@ -558,7 +558,7 @@ static int hue_ok(void) { return hue_updated && (long)time(NULL) - hue_updated <
  * Same hand-off as the lights: roborock.py writes roborock.txt and consumes
  * roborock.cmd, so the UI never waits on the network. The room list comes
  * from the daemon, so ui.c carries no segment ids. */
-#define MAX_CLEAN 6
+#define MAX_CLEAN 8
 static struct { char name[24]; int seg; } clean_room[MAX_CLEAN];
 static int    n_clean;
 static char   vac_word[24];
@@ -833,7 +833,7 @@ static struct {
     lv_obj_t *card, *ico, *name, *sld, *val, *val_ct;
 } room_row[MAX_ROOMS];
 static lv_obj_t *lbl_hue_none, *btn_auto, *lbl_auto;
-static lv_obj_t *lbl_vac_state, *lbl_vac_batt, *vac_btn[MAX_CLEAN], *vac_stop, *vac_dock;
+static lv_obj_t *lbl_vac_state, *lbl_vac_batt, *vac_btn[MAX_CLEAN], *vac_all, *vac_stop, *vac_dock;
 static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms show */
 static time_t    toast_until;
 static int       blink_on;
@@ -2114,6 +2114,7 @@ static void vac_room_cb(lv_event_t *e)
     toast(msg);
     refresh_clean();
 }
+static void vac_all_cb(lv_event_t *e)  { (void)e; vac_send("all", -1, "Starting"); toast("Cleaning everything"); refresh_clean(); }
 static void vac_stop_cb(lv_event_t *e) { (void)e; vac_send("stop", -1, "Stopping"); refresh_clean(); }
 static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", -1, "Returning"); refresh_clean(); }
 
@@ -2153,10 +2154,13 @@ static void build_clean(lv_obj_t *s)
         vac_btn[i] = vac_button(s, 0, 0, w, 10, C_SURF1, "", vac_room_cb, i, NULL);
         lv_obj_add_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN);
     }
-    vac_stop = vac_button(s, 0, BODY_H - VAC_BTN_H, w, VAC_BTN_H, C_BORDER_ST,
+    int w3 = (BODY_W - 2 * CARD_GAP) / 3, by = BODY_H - VAC_BTN_H;
+    vac_all  = vac_button(s, 0, by, w3, VAC_BTN_H, C_ACC_FILL,
+                          LV_SYMBOL_PLAY "  Clean all", vac_all_cb, 0, NULL);
+    vac_stop = vac_button(s, w3 + CARD_GAP, by, w3, VAC_BTN_H, C_BORDER_ST,
                           LV_SYMBOL_STOP "  Stop", vac_stop_cb, 0, NULL);
-    vac_dock = vac_button(s, w + CARD_GAP, BODY_H - VAC_BTN_H, w, VAC_BTN_H, C_BORDER_ST,
-                          LV_SYMBOL_HOME "  Back to dock", vac_dock_cb, 0, NULL);
+    vac_dock = vac_button(s, 2 * (w3 + CARD_GAP), by, w3, VAC_BTN_H, C_BORDER_ST,
+                          LV_SYMBOL_HOME "  Dock", vac_dock_cb, 0, NULL);
 }
 
 static void refresh_clean(void)
@@ -2182,7 +2186,7 @@ static void refresh_clean(void)
     int h = (VAC_GRID_H - (rows - 1) * CARD_GAP) / rows;
     for (int i = 0; i < MAX_CLEAN; i++) {
         if (i >= n_clean) { lv_obj_add_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN); continue; }
-        lv_obj_set_size(vac_btn[i], w, h);
+        lv_obj_set_size(vac_btn[i], i == n_clean - 1 && i % 2 == 0 ? BODY_W : w, h);
         lv_obj_set_pos(vac_btn[i], (i % 2) * (w + CARD_GAP), VAC_GRID_Y + (i / 2) * (h + CARD_GAP));
         lv_obj_clear_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN);
         char buf[40];
@@ -2190,9 +2194,11 @@ static void refresh_clean(void)
         for (char *p = buf + 6; *p; p++) *p = (char)tolower((unsigned char)*p);
         lv_label_set_text(lv_obj_get_child(vac_btn[i], 0), buf);
     }
-    lv_obj_t *all[] = { vac_btn[0], vac_btn[1], vac_btn[2], vac_btn[3], vac_btn[4], vac_btn[5],
-                        vac_stop, vac_dock };
-    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
+    lv_obj_t *all[MAX_CLEAN + 3];
+    int na = 0;
+    for (int i = 0; i < MAX_CLEAN; i++) all[na++] = vac_btn[i];
+    all[na++] = vac_all; all[na++] = vac_stop; all[na++] = vac_dock;
+    for (int i = 0; i < na; i++) {
         if (live) lv_obj_clear_state(all[i], LV_STATE_DISABLED);
         else      lv_obj_add_state(all[i], LV_STATE_DISABLED);
     }
