@@ -655,6 +655,29 @@ static struct tm now_tm(void) { time_t n = time(NULL); return *localtime(&n); }
 static long evt_day(const evt_t *e) { return sched_day_num(e->y, e->mo, e->d); }
 static long today_num(void) { struct tm t = now_tm(); return sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday); }
 
+/* Away mode: 31 Dec - 6 Feb the panel is only a light switch for the
+ * hallway and living room. Decided from the date on every midnight, so
+ * nothing needs arming. CAT_AWAY=1 forces it on, to look at it.
+ * ponytail: dates hardcoded like the countdown, move to cat_cfg.txt next trip. */
+static int away;
+static int away_now(void)
+{
+    if (getenv("CAT_AWAY")) return 1;
+    long dn = today_num();
+    return dn >= sched_day_num(2026, 12, 31) && dn <= sched_day_num(2027, 2, 6);
+}
+static int room_shown(const char *name)
+{
+    if (!away) return 1;
+    char low[32];
+    size_t i;
+    for (i = 0; i + 1 < sizeof low && name[i]; i++)
+        low[i] = (char)tolower((unsigned char)name[i]);
+    low[i] = '\0';
+    return strstr(low, "hall") || strstr(low, "living");
+}
+
+
 /* Drop every event of kind `t` on day `dn` - the undo for a mistaken tap. */
 static void store_remove_day(long dn, char t);
 
@@ -750,7 +773,7 @@ static lv_obj_t *lbl_vac;
 static lv_obj_t *card_week, *card_transit, *lbl_trip[SHOW_TRIPS];
 static int overdue_now;
 static daycell_t week_cell[7], cal_cell[42];
-static lv_obj_t *lbl_cal_month, *rail_panel;
+static lv_obj_t *lbl_cal_month, *rail_panel, *edge_strip;
 static time_t    rail_shown_at;
 static lv_obj_t *lbl_stat_month, *lbl_stat_streak, *lbl_stat_events, *lbl_recent;
 static lv_obj_t *lbl_bl_val, *sld_dim, *lbl_dim_val, *day_pill[7], *sw_reminder;
@@ -760,7 +783,7 @@ static struct {
     lv_obj_t *card, *ico, *name, *sld, *val, *val_ct;
 } room_row[MAX_ROOMS];
 static lv_obj_t *lbl_hue_none, *btn_auto, *lbl_auto;
-static int       laid_out_rooms = -1;   /* card geometry is sized to the count */
+static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms show */
 static time_t    toast_until;
 static int       blink_on;
 
@@ -902,6 +925,7 @@ static void edge_click_cb(lv_event_t *e)
 
 static void show_screen(int i)
 {
+    if (away) i = 2;                 /* away mode: the lights are the only screen */
     cur_screen = i;
     if (pop_event) lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     for (int k = 0; k < 4; k++) {
@@ -1193,6 +1217,7 @@ static void build_rail(lv_obj_t *parent)
      * underneath - the photo, in practice. */
     lv_obj_add_flag(edge, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_event_cb(edge, edge_click_cb, LV_EVENT_CLICKED, NULL);
+    edge_strip = edge;
 
     /* Something to aim at: a drawer grip, so the rail is not invisible
      * affordance-wise. Not clickable itself - the strip behind it takes
@@ -1932,7 +1957,13 @@ static void refresh_lights(void)
     int live = hue_ok();
     refresh_auto_btn();
 
-    if (!live || n_rooms == 0) {
+    int slot[MAX_ROOMS], nv = 0, sig = 0;
+    for (int i = 0; i < n_rooms; i++) {
+        slot[i] = room_shown(rooms[i].name) ? nv++ : -1;
+        if (slot[i] >= 0) sig |= 1 << i;
+    }
+
+    if (!live || nv == 0) {
         for (int i = 0; i < MAX_ROOMS; i++) lv_obj_add_flag(room_row[i].card, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(lbl_hue_none, hue_updated ? "Hue bridge not responding"
                                                     : "No lights configured");
@@ -1944,21 +1975,22 @@ static void refresh_lights(void)
 
     /* Cards divide the body evenly, so the screen is full whether the
      * bridge reports one room or four. Only redone when the count moves. */
-    if (n_rooms != laid_out_rooms) {
-        int h = (LIGHTS_H - (n_rooms - 1) * CARD_GAP) / n_rooms;
+    if (sig != laid_out_rooms) {
+        int h = (LIGHTS_H - (nv - 1) * CARD_GAP) / nv;
         for (int i = 0; i < MAX_ROOMS; i++) {
-            if (i < n_rooms) {
+            if (i < n_rooms && slot[i] >= 0) {
                 lv_obj_set_size(room_row[i].card, BODY_W, h);
-                lv_obj_set_pos(room_row[i].card, 0, i * (h + CARD_GAP));
+                lv_obj_set_pos(room_row[i].card, 0, slot[i] * (h + CARD_GAP));
                 lv_obj_clear_flag(room_row[i].card, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(room_row[i].card, LV_OBJ_FLAG_HIDDEN);
             }
         }
-        laid_out_rooms = n_rooms;
+        laid_out_rooms = sig;
     }
 
     for (int i = 0; i < n_rooms; i++) {
+        if (slot[i] < 0) continue;
         int live = rooms[i].reachable;
         int lit  = live && rooms[i].on;
         /* One accent for every room, so two lit rooms never disagree about
@@ -2378,6 +2410,18 @@ static void refresh(void)
     refresh_settings(&t);
 }
 
+/* Re-decide away mode. Cheap and idempotent: ui_init and every midnight. */
+static void away_apply(void)
+{
+    int a = away_now();
+    if (a == away && edge_strip) return;
+    away = a;
+    if (away) { rail_hide(); lv_obj_add_flag(edge_strip, LV_OBJ_FLAG_HIDDEN); }
+    else        lv_obj_clear_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
+    laid_out_rooms = -1;
+    show_screen(away ? 2 : 0);
+}
+
 /* --- entry points --------------------------------------------------- */
 
 void ui_init(void)
@@ -2423,6 +2467,7 @@ void ui_init(void)
      * TOUCH_DEBUG in main.c: a way to look at a screen without a finger. */
     const char *sc = getenv("CAT_SCREEN");
     show_screen(sc ? atoi(sc) % 4 : 0);
+    away_apply();
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */
 
@@ -2512,13 +2557,14 @@ void ui_tick(void)
      * finds the dose status on it rather than whatever was left open.
      * LVGL already tracks this: any press or release resets the clock, so
      * a long slider drag counts as activity throughout. */
-    if (cur_screen != 0 && lv_disp_get_inactive_time(NULL) > HOME_SECS * 1000)
+    if (!away && cur_screen != 0 && lv_disp_get_inactive_time(NULL) > HOME_SECS * 1000)
         show_screen(0);
 
     if (rail_shown_at && now - rail_shown_at >= RAIL_SECS) rail_hide();
 
     if (t.tm_yday != last_yday) {            /* midnight: new day, new photo */
         last_yday = t.tm_yday;
+        away_apply();
         photo_for_today();
         refresh();
     }
