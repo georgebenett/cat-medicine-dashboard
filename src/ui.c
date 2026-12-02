@@ -553,6 +553,56 @@ static void hue_send(int idx)
 
 static int hue_ok(void) { return hue_updated && (long)time(NULL) - hue_updated < 30; }
 
+/* --- vacuum ----------------------------------------------------------
+ *
+ * Same hand-off as the lights: roborock.py writes roborock.txt and consumes
+ * roborock.cmd, so the UI never waits on the network. The room list comes
+ * from the daemon, so ui.c carries no segment ids. */
+#define MAX_CLEAN 6
+static struct { char name[24]; int seg; } clean_room[MAX_CLEAN];
+static int    n_clean;
+static char   vac_word[24];
+static int    vac_batt;
+static long   vac_updated;
+static char   vac_hold_word[24];     /* what we just asked for, until the file agrees */
+static time_t vac_hold_until;
+
+static void vac_load(void)
+{
+    FILE *f = fopen(env_or("CAT_ROBOROCK", "roborock.txt"), "r");
+    n_clean = 0;
+    vac_updated = 0;
+    if (!f) return;
+    char line[96];
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "updated=", 8)) { vac_updated = atol(line + 8); continue; }
+        char *save = NULL;
+        if (!strncmp(line, "status=", 7)) {
+            char *w = strtok_r(line + 7, "|\n", &save), *b = strtok_r(NULL, "|\n", &save);
+            if (w) snprintf(vac_word, sizeof vac_word, "%s", w);
+            vac_batt = b ? atoi(b) : 0;
+        } else if (!strncmp(line, "room=", 5) && n_clean < MAX_CLEAN) {
+            char *n = strtok_r(line + 5, "|\n", &save), *g = strtok_r(NULL, "|\n", &save);
+            if (!n || !g) continue;
+            snprintf(clean_room[n_clean].name, sizeof clean_room[0].name, "%s", n);
+            clean_room[n_clean++].seg = atoi(g);
+        }
+    }
+    fclose(f);
+}
+
+static int vac_ok(void) { return vac_updated && (long)time(NULL) - vac_updated < 30; }
+
+static void vac_send(const char *cmd, int seg, const char *hold)
+{
+    FILE *f = fopen(env_or("CAT_ROBOROCK_CMD", "roborock.cmd"), "a");
+    if (!f) return;
+    if (seg >= 0) fprintf(f, "%s %d\n", cmd, seg); else fprintf(f, "%s\n", cmd);
+    fclose(f);
+    snprintf(vac_hold_word, sizeof vac_hold_word, "%s", hold);
+    vac_hold_until = time(NULL) + 8;
+}
+
 /* --- automatic backlight --------------------------------------------
  *
  * The panel hangs on the same wall as the hallway lamp, so the lamp is a
@@ -754,10 +804,10 @@ static void month_progress(int y, int m, int *given, int *due)
 
 static lv_obj_t *ui_backlight_slider;
 
-static lv_obj_t *screens[4];
+static lv_obj_t *screens[5];
 static int  cur_screen;
 static int  cal_y, cal_m;                                /* month the calendar shows */
-static lv_obj_t *rail_items[4];
+static lv_obj_t *rail_items[5];
 
 /* A day in the week strip or the month grid: the number, and up to two
  * dots under it. Apple Calendar's language - a filled circle marks today
@@ -783,6 +833,7 @@ static struct {
     lv_obj_t *card, *ico, *name, *sld, *val, *val_ct;
 } room_row[MAX_ROOMS];
 static lv_obj_t *lbl_hue_none, *btn_auto, *lbl_auto;
+static lv_obj_t *lbl_vac_state, *lbl_vac_batt, *vac_btn[MAX_CLEAN], *vac_stop, *vac_dock;
 static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms show */
 static time_t    toast_until;
 static int       blink_on;
@@ -883,6 +934,7 @@ static lv_obj_t *flat_btn(lv_obj_t *parent)
 }
 
 static void refresh(void);
+static void refresh_clean(void);
 
 /* --- events --------------------------------------------------------- */
 
@@ -928,7 +980,7 @@ static void show_screen(int i)
     if (away) i = 2;                 /* away mode: the lights are the only screen */
     cur_screen = i;
     if (pop_event) lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 5; k++) {
         if (k == i) lv_obj_clear_flag(screens[k], LV_OBJ_FLAG_HIDDEN);
         else        lv_obj_add_flag(screens[k], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(rail_items[k], k == i ? LV_OPA_COVER : LV_OPA_0, 0);
@@ -1204,8 +1256,8 @@ static void refresh_status_icons(void)
 
 static void build_rail(lv_obj_t *parent)
 {
-    static const char *icons[4] = { LV_SYMBOL_HOME, LV_SYMBOL_LIST,
-                                    LV_SYMBOL_CHARGE, LV_SYMBOL_SETTINGS };
+    static const char *icons[5] = { LV_SYMBOL_HOME, LV_SYMBOL_LIST, LV_SYMBOL_CHARGE,
+                                    LV_SYMBOL_REFRESH, LV_SYMBOL_SETTINGS };
     (void)parent;
 
     /* Tap strip down the left edge that summons the rail. */
@@ -1235,7 +1287,7 @@ static void build_rail(lv_obj_t *parent)
     lv_obj_set_style_border_color(rail, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_border_width(rail, 1, 0);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         lv_obj_t *it = box(rail, 14, 20 + i * 80, 64, 64, C_ACC_BG, 16);
         lv_obj_add_flag(it, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(it, LV_OBJ_FLAG_PRESS_LOCK);
@@ -2046,6 +2098,106 @@ static void refresh_lights(void)
     }
 }
 
+/* --- cleaning screen ------------------------------------------------ */
+
+static void vac_room_cb(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i >= n_clean) return;
+    char low[24], msg[48];
+    size_t k;
+    for (k = 0; k + 1 < sizeof low && clean_room[i].name[k]; k++)
+        low[k] = (char)tolower((unsigned char)clean_room[i].name[k]);
+    low[k] = '\0';
+    vac_send("clean", clean_room[i].seg, "Starting");
+    snprintf(msg, sizeof msg, "Cleaning the %s", low);
+    toast(msg);
+    refresh_clean();
+}
+static void vac_stop_cb(lv_event_t *e) { (void)e; vac_send("stop", -1, "Stopping"); refresh_clean(); }
+static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", -1, "Returning"); refresh_clean(); }
+
+#define VAC_BAR_H   96
+#define VAC_BTN_H   88
+#define VAC_GRID_Y  (VAC_BAR_H + CARD_GAP)
+#define VAC_GRID_H  (BODY_H - VAC_GRID_Y - VAC_BTN_H - CARD_GAP)
+
+static lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
+                            const char *txt, lv_event_cb_t cb, int i, lv_obj_t **lbl)
+{
+    lv_obj_t *b = flat_btn(s);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b, 20, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_t *l = text(b, 0, 0, txt, &lv_font_montserrat_32, C_TEXT);
+    lv_obj_center(l);
+    if (lbl) *lbl = l;
+    return b;
+}
+
+static void build_clean(lv_obj_t *s)
+{
+    lv_obj_t *bar = box(s, 0, 0, BODY_W, VAC_BAR_H, C_SURF1, 20);
+    lbl_vac_state = text(bar, 0, 0, "", &lv_font_montserrat_32, C_TEXT);
+    lv_obj_align(lbl_vac_state, LV_ALIGN_LEFT_MID, 32, 0);
+    lbl_vac_batt = text(bar, 0, 0, "", &lv_font_montserrat_28, C_TEXT2);
+    lv_obj_align(lbl_vac_batt, LV_ALIGN_RIGHT_MID, -32, 0);
+
+    /* Sized and placed by refresh_clean, once it knows how many rooms there are. */
+    int w = (BODY_W - CARD_GAP) / 2;
+    for (int i = 0; i < MAX_CLEAN; i++) {
+        vac_btn[i] = vac_button(s, 0, 0, w, 10, C_SURF1, "", vac_room_cb, i, NULL);
+        lv_obj_add_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    vac_stop = vac_button(s, 0, BODY_H - VAC_BTN_H, w, VAC_BTN_H, C_BORDER_ST,
+                          LV_SYMBOL_STOP "  Stop", vac_stop_cb, 0, NULL);
+    vac_dock = vac_button(s, w + CARD_GAP, BODY_H - VAC_BTN_H, w, VAC_BTN_H, C_BORDER_ST,
+                          LV_SYMBOL_HOME "  Back to dock", vac_dock_cb, 0, NULL);
+}
+
+static void refresh_clean(void)
+{
+    int live = vac_ok();
+    const char *word = vac_word;
+    uint32_t col = C_TEXT;
+    time_t now = time(NULL);
+
+    if (now < vac_hold_until) word = vac_hold_word;       /* the file has not caught up yet */
+    else vac_hold_until = 0;
+
+    if (!live) { word = vac_updated ? "Vacuum not responding" : "Vacuum not set up"; col = C_MUTED; }
+    else if (!strcmp(word, "Cleaning")) col = C_OK_TEXT;
+    else if (!strcmp(word, "Error"))    col = C_BAD_TEXT;
+
+    lv_label_set_text(lbl_vac_state, word);
+    lv_obj_set_style_text_color(lbl_vac_state, lv_color_hex(col), 0);
+    if (live) lv_label_set_text_fmt(lbl_vac_batt, LV_SYMBOL_BATTERY_FULL "  %d%%", vac_batt);
+    else      lv_label_set_text(lbl_vac_batt, "");
+
+    int w = (BODY_W - CARD_GAP) / 2, rows = n_clean ? (n_clean + 1) / 2 : 1;
+    int h = (VAC_GRID_H - (rows - 1) * CARD_GAP) / rows;
+    for (int i = 0; i < MAX_CLEAN; i++) {
+        if (i >= n_clean) { lv_obj_add_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        lv_obj_set_size(vac_btn[i], w, h);
+        lv_obj_set_pos(vac_btn[i], (i % 2) * (w + CARD_GAP), VAC_GRID_Y + (i / 2) * (h + CARD_GAP));
+        lv_obj_clear_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN);
+        char buf[40];
+        snprintf(buf, sizeof buf, "Clean %s", clean_room[i].name);
+        for (char *p = buf + 6; *p; p++) *p = (char)tolower((unsigned char)*p);
+        lv_label_set_text(lv_obj_get_child(vac_btn[i], 0), buf);
+    }
+    lv_obj_t *all[] = { vac_btn[0], vac_btn[1], vac_btn[2], vac_btn[3], vac_btn[4], vac_btn[5],
+                        vac_stop, vac_dock };
+    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (live) lv_obj_clear_state(all[i], LV_STATE_DISABLED);
+        else      lv_obj_add_state(all[i], LV_STATE_DISABLED);
+    }
+}
+
 static void build_settings(lv_obj_t *s)
 {
     const int VX = 300;
@@ -2407,6 +2559,8 @@ static void refresh(void)
     refresh_calendar(today);
     hue_load();
     refresh_lights();
+    vac_load();
+    refresh_clean();
     refresh_settings(&t);
 }
 
@@ -2447,7 +2601,7 @@ void ui_init(void)
 
     build_rail(scr);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         screens[i] = box(scr, BODY_X, PAD, BODY_W, BODY_H, C_BG, 0);
         lv_obj_set_style_bg_opa(screens[i], LV_OPA_0, 0);
     }
@@ -2456,7 +2610,8 @@ void ui_init(void)
     build_event_popover();
     build_calendar(screens[1]);
     build_lights(screens[2]);
-    build_settings(screens[3]);
+    build_clean(screens[3]);
+    build_settings(screens[4]);
 
     /* Plain white text at the bottom of the screen. It was a blue capsule
      * at font 24 with 16px padding, which for a three-second confirmation
@@ -2465,10 +2620,10 @@ void ui_init(void)
     lv_obj_align(lbl_toast, LV_ALIGN_BOTTOM_MID, 0, -16);
     lv_obj_add_flag(lbl_toast, LV_OBJ_FLAG_HIDDEN);
 
-    /* CAT_SCREEN=0|1|2|3 picks the screen to open on. Same spirit as
+    /* CAT_SCREEN=0..4 picks the screen to open on. Same spirit as
      * TOUCH_DEBUG in main.c: a way to look at a screen without a finger. */
     const char *sc = getenv("CAT_SCREEN");
-    show_screen(sc ? atoi(sc) % 4 : 0);
+    show_screen(sc ? atoi(sc) % 5 : 0);
     away_apply();
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */
@@ -2546,13 +2701,14 @@ void ui_tick(void)
     if (jumped || t.tm_min != last_min) {
         last_min = t.tm_min;
         if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
-        if (cur_screen == 3) refresh_settings(&t);
+        if (cur_screen == 4) refresh_settings(&t);
     }
 
     /* Lights change from wall switches and phones too, so while that screen
      * is up it follows the daemon's file every second rather than waiting
      * for the minute tick the rest of the UI runs on. */
     if (cur_screen == 2) { hue_load(); refresh_lights(); }
+    if (cur_screen == 3) { vac_load(); refresh_clean(); }
 
     /* Every screen but Today is one you opened to do a single thing. Go
      * back once the finger stops, so whoever next walks past the panel

@@ -31,7 +31,7 @@ changed=0
 for u in lvglapp.service cat-backup.service cat-backup.timer \
          cat-weather.service cat-weather.timer \
          cat-wifi.service cat-wifi.timer cat-dim.service \
-         cat-transit.service cat-transit.timer cat-hue.service; do
+         cat-transit.service cat-transit.timer cat-hue.service cat-roborock.service; do
     if ! cmp -s "systemd/$u" "/etc/systemd/system/$u"; then
         sudo cp "systemd/$u" "/etc/systemd/system/$u"
         # Verify: a brownout mid-copy left cat-dim.service zero length once,
@@ -50,7 +50,7 @@ if [ "$changed" = 1 ]; then
     # cat-backup.service is oneshot and triggered by its timer, so only the
     # dashboard and the timer are enabled at boot.
     sudo systemctl enable lvglapp cat-backup.timer cat-weather.timer cat-wifi.timer \
-        cat-dim.service cat-transit.timer cat-hue.service
+        cat-dim.service cat-transit.timer cat-hue.service cat-roborock.service
     sudo systemctl start cat-backup.timer cat-weather.timer cat-wifi.timer cat-transit.timer
 fi
 
@@ -58,6 +58,8 @@ fi
 # re-read their scripts every firing; this one does not, and restarting it
 # only when its *unit* changed left the old code running after a deploy.
 sudo systemctl restart cat-hue.service
+# Same reason; harmless if the venv or login is not set up yet (it just retries).
+sudo systemctl restart cat-roborock.service
 
 sudo systemctl start lvglapp
 sleep 2

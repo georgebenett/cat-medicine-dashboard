@@ -20,3 +20,5 @@ hue.cmd
 # changes, and regenerable from the originals. Copied over with scp.
 photos/
 cat.png
+roborock.txt
+roborock.cmd
