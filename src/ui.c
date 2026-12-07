@@ -593,11 +593,11 @@ static void vac_load(void)
 
 static int vac_ok(void) { return vac_updated && (long)time(NULL) - vac_updated < 30; }
 
-static void vac_send(const char *cmd, int seg, const char *hold)
+static void vac_send(const char *line, const char *hold)
 {
     FILE *f = fopen(env_or("CAT_ROBOROCK_CMD", "roborock.cmd"), "a");
     if (!f) return;
-    if (seg >= 0) fprintf(f, "%s %d\n", cmd, seg); else fprintf(f, "%s\n", cmd);
+    fprintf(f, "%s\n", line);
     fclose(f);
     snprintf(vac_hold_word, sizeof vac_hold_word, "%s", hold);
     vac_hold_until = time(NULL) + 8;
@@ -834,6 +834,7 @@ static struct {
 } room_row[MAX_ROOMS];
 static lv_obj_t *lbl_hue_none, *btn_auto, *lbl_auto;
 static lv_obj_t *lbl_vac_state, *lbl_vac_batt, *vac_btn[MAX_CLEAN], *vac_all, *vac_stop, *vac_dock;
+static lv_obj_t *vac_sheet, *lbl_vac_sheet, *vac_opt[3][4];
 static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms show */
 static time_t    toast_until;
 static int       blink_on;
@@ -979,6 +980,7 @@ static void show_screen(int i)
 {
     if (away) i = 2;                 /* away mode: the lights are the only screen */
     cur_screen = i;
+    if (vac_sheet) lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
     if (pop_event) lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     for (int k = 0; k < 5; k++) {
         if (k == i) lv_obj_clear_flag(screens[k], LV_OBJ_FLAG_HIDDEN);
@@ -2100,23 +2102,69 @@ static void refresh_lights(void)
 
 /* --- cleaning screen ------------------------------------------------ */
 
+/* The options sheet: pick how, then Start. Choices are remembered until
+ * the app restarts. Order here must match the keys vacuum.py parses. */
+static const struct { const char *title; int n; const char *name[4], *key[4]; } VAC_GRP[3] = {
+    { "Mode",    3, { "Vacuum + mop", "Vacuum only", "Mop only" }, { "both", "vac", "mop" } },
+    { "Passes",  3, { "1x", "2x", "3x" },                          { "1", "2", "3" } },
+    { "Suction", 4, { "Quiet", "Balanced", "Turbo", "Max" },       { "quiet", "balanced", "turbo", "max" } },
+};
+static int vac_sel[3] = { 0, 0, 3 };
+static int vac_target;                   /* room index, or -1 for everything */
+
+static void vac_sheet_paint(void)
+{
+    for (int g = 0; g < 3; g++)
+        for (int k = 0; k < VAC_GRP[g].n; k++) {
+            lv_obj_t *b = vac_opt[g][k];
+            lv_obj_set_style_bg_color(b, lv_color_hex(k == vac_sel[g] ? C_ACC_FILL : C_BORDER_ST), 0);
+            /* Mopping without vacuuming has no suction to choose. */
+            if (g == 2 && vac_sel[0] == 2) lv_obj_add_state(b, LV_STATE_DISABLED);
+            else                           lv_obj_clear_state(b, LV_STATE_DISABLED);
+        }
+}
+
+static void vac_open(int target)
+{
+    char title[48];
+    vac_target = target;
+    if (target < 0) snprintf(title, sizeof title, "Clean everything");
+    else {
+        snprintf(title, sizeof title, "Clean %.24s", clean_room[target].name);
+        for (char *p = title + 6; *p; p++) *p = (char)tolower((unsigned char)*p);
+    }
+    lv_label_set_text(lbl_vac_sheet, title);
+    vac_sheet_paint();
+    lv_obj_clear_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void vac_room_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i >= n_clean) return;
-    char low[24], msg[48];
-    size_t k;
-    for (k = 0; k + 1 < sizeof low && clean_room[i].name[k]; k++)
-        low[k] = (char)tolower((unsigned char)clean_room[i].name[k]);
-    low[k] = '\0';
-    vac_send("clean", clean_room[i].seg, "Starting");
-    snprintf(msg, sizeof msg, "Cleaning the %s", low);
-    toast(msg);
+    if (i < n_clean) vac_open(i);
+}
+static void vac_all_cb(lv_event_t *e)    { (void)e; vac_open(-1); }
+static void vac_cancel_cb(lv_event_t *e) { (void)e; lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN); }
+static void vac_opt_cb(lv_event_t *e)
+{
+    int v = (int)(intptr_t)lv_event_get_user_data(e);
+    vac_sel[v / 4] = v % 4;
+    vac_sheet_paint();
+}
+static void vac_start_cb(lv_event_t *e)
+{
+    char seg[12] = "all", line[64];
+    if (vac_target >= n_clean) { vac_cancel_cb(e); return; }
+    if (vac_target >= 0) snprintf(seg, sizeof seg, "%d", clean_room[vac_target].seg);
+    snprintf(line, sizeof line, "clean %s %s %s %s", seg, VAC_GRP[1].key[vac_sel[1]],
+             VAC_GRP[0].key[vac_sel[0]], VAC_GRP[2].key[vac_sel[2]]);
+    vac_send(line, "Starting");
+    toast("Starting the vacuum");
+    vac_cancel_cb(e);
     refresh_clean();
 }
-static void vac_all_cb(lv_event_t *e)  { (void)e; vac_send("all", -1, "Starting"); toast("Cleaning everything"); refresh_clean(); }
-static void vac_stop_cb(lv_event_t *e) { (void)e; vac_send("stop", -1, "Stopping"); refresh_clean(); }
-static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", -1, "Returning"); refresh_clean(); }
+static void vac_stop_cb(lv_event_t *e) { (void)e; vac_send("stop", "Stopping"); refresh_clean(); }
+static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", "Returning"); refresh_clean(); }
 
 #define VAC_BAR_H   96
 #define VAC_BTN_H   88
@@ -2161,6 +2209,27 @@ static void build_clean(lv_obj_t *s)
                           LV_SYMBOL_STOP "  Stop", vac_stop_cb, 0, NULL);
     vac_dock = vac_button(s, 2 * (w3 + CARD_GAP), by, w3, VAC_BTN_H, C_BORDER_ST,
                           LV_SYMBOL_HOME "  Dock", vac_dock_cb, 0, NULL);
+
+    /* Covers the screen so a stray tap cannot start another room; tapping
+     * outside the card cancels. */
+    const int CW = 900, CH = 560, CP = 24;
+    vac_sheet = box(s, 0, 0, BODY_W, BODY_H, C_BG, 0);
+    lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(vac_sheet, vac_cancel_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *card = box(vac_sheet, (BODY_W - CW) / 2, (BODY_H - CH) / 2, CW, CH, C_SURF1, 24);
+    lbl_vac_sheet = text(card, CP, CP, "", &lv_font_montserrat_32, C_TEXT);
+    for (int g = 0; g < 3; g++) {
+        int y = 84 + g * 118, n = VAC_GRP[g].n;
+        int bw = (CW - 2 * CP - (n - 1) * 12) / n;
+        text(card, CP, y, VAC_GRP[g].title, &lv_font_montserrat_24, C_TEXT2);
+        for (int k = 0; k < n; k++)
+            vac_opt[g][k] = vac_button(card, CP + k * (bw + 12), y + 34, bw, 68, C_BORDER_ST,
+                                       VAC_GRP[g].name[k], vac_opt_cb, g * 4 + k, NULL);
+    }
+    int fw = (CW - 2 * CP - 12) / 2;
+    vac_button(card, CP, CH - CP - 80, fw, 80, C_BORDER_ST, "Cancel", vac_cancel_cb, 0, NULL);
+    vac_button(card, CP + fw + 12, CH - CP - 80, fw, 80, C_OK_FILL,
+               LV_SYMBOL_PLAY "  Start", vac_start_cb, 0, NULL);
 }
 
 static void refresh_clean(void)

@@ -141,6 +141,20 @@ Rooms come from the bridge, so they are named and grouped wherever you
 already set them up in the Hue app. Any Zigbee bulb paired to the bridge
 works, Philips-branded or not.
 
+**Vacuum** (optional, Roborock). The Cleaning screen: a button per room and
+Clean all, each opening mode (vacuum, mop, both), passes and suction.
+
+```sh
+sudo apt install libopenjp2-7
+python3 -m venv ~/roborock-venv
+~/roborock-venv/bin/pip install 'python-roborock[cli]==7.38.0'
+~/roborock-venv/bin/roborock login --email YOU          # emails you a code
+~/roborock-venv/bin/roborock list-devices
+~/roborock-venv/bin/roborock home --device_id ID        # room segment ids
+```
+
+then `roborock_rooms=Kitchen:17,Bedroom:20,...` in `cat_cfg.txt` (up to 8).
+
 **7. Off-device backup** (recommended). `cat_log.csv` is the only
 irreplaceable thing here and it lives on an SD card. `backup.sh` copies it
 into a clone of a private repo and pushes hourly:
