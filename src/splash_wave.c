@@ -30,6 +30,9 @@
 
 typedef struct { float x, y; } pt_t;
 
+static const splash_box_t EMPTY = {SPLASH_WAVE_W, SPLASH_WAVE_H, 0, 0};
+static splash_box_t drawn = {SPLASH_WAVE_W, SPLASH_WAVE_H, 0, 0}; // this frame so far
+
 static float clamp01(float t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
 
 /** CSS-style cubic-bezier(x1, y1, x2, y2), clamped to 0..1. */
@@ -79,7 +82,13 @@ static void add_quad(uint8_t *cov, const pt_t q[4]) {
     }
     l = fmaxf(l, 0);
     r = fminf(r, SPLASH_WAVE_W);
-    uint8_t *row = cov + s / SUBROWS * SPLASH_WAVE_W;
+    if (l >= r) continue;
+    int row_y = s / SUBROWS;
+    if ((int)l < drawn.x0) drawn.x0 = (int)l;
+    if ((int)ceilf(r) > drawn.x1) drawn.x1 = (int)ceilf(r);
+    if (row_y < drawn.y0) drawn.y0 = row_y;
+    if (row_y >= drawn.y1) drawn.y1 = row_y + 1;
+    uint8_t *row = cov + row_y * SPLASH_WAVE_W;
     for (int x = (int)l; x < r; x++) {
       float part = fminf(r, x + 1) - fmaxf(l, x);
       int v = row[x] + (int)(part * (256.0f / SUBROWS) + 0.5f);
@@ -88,18 +97,21 @@ static void add_quad(uint8_t *cov, const pt_t q[4]) {
   }
 }
 
-static void blend(uint16_t *px, const uint8_t *cov, const float rgb[3]) {
-  for (int i = 0; i < SPLASH_WAVE_W * SPLASH_WAVE_H; i++) {
+/** Paint the coverage in one colour and clear it for the next ribbon. */
+static void blend(uint16_t *px, uint8_t *cov, const float rgb[3]) {
+  for (int y = drawn.y0; y < drawn.y1; y++)
+  for (int i = y * SPLASH_WAVE_W + drawn.x0; i < y * SPLASH_WAVE_W + drawn.x1; i++) {
     if (!cov[i]) continue;
     float a = cov[i] / 255.0f, b = 1 - a;
     int r = (px[i] >> 11) * b + rgb[0] * 31 * a + 0.5f;
     int g = ((px[i] >> 5) & 63) * b + rgb[1] * 63 * a + 0.5f;
     int bl = (px[i] & 31) * b + rgb[2] * 31 * a + 0.5f;
     px[i] = r << 11 | g << 5 | bl;
+    cov[i] = 0;
   }
 }
 
-void splash_wave_render(uint16_t *px, uint8_t *cov, int ms) {
+splash_box_t splash_wave_render(uint16_t *px, uint8_t *cov, int ms) {
   static const float orange[3] = {1.0f, 0.384f, 0.122f};
   static const float start[3][3] = {
       {0.59f, 0.23f, 0.07f}, {1.0f, 0.384f, 0.122f}, {1, 0.98f, 0.95f}};
@@ -116,10 +128,12 @@ void splash_wave_render(uint16_t *px, uint8_t *cov, int ms) {
   float span = (1 - move) * (SPLASH_WAVE_W + 12 * PX) + move * SLASH_LEAN;
   float phase = flow(ms);
 
-  memset(px, 0, SPLASH_WAVE_W * SPLASH_WAVE_H * sizeof(*px));
-  if (intro <= 0) return;
+  splash_box_t was = drawn;
+  for (int y = was.y0; y < was.y1; y++)
+    memset(px + y * SPLASH_WAVE_W + was.x0, 0, (was.x1 - was.x0) * sizeof(*px));
+  drawn = EMPTY;
+  if (intro <= 0) return was;
   for (int i = 0; i < 3; i++) {
-    memset(cov, 0, SPLASH_WAVE_W * SPLASH_WAVE_H);
     pt_t l0 = {0}, r0 = {0};
     for (int k = 0; k <= SEGMENTS; k++) {
       float u = (float)k / SEGMENTS;
@@ -146,4 +160,6 @@ void splash_wave_render(uint16_t *px, uint8_t *cov, int ms) {
       rgb[c] = (start[i][c] + (orange[c] - start[i][c]) * move) * intro;
     blend(px, cov, rgb);
   }
+  return (splash_box_t){was.x0 < drawn.x0 ? was.x0 : drawn.x0, was.y0 < drawn.y0 ? was.y0 : drawn.y0,
+                        was.x1 > drawn.x1 ? was.x1 : drawn.x1, was.y1 > drawn.y1 ? was.y1 : drawn.y1};
 }

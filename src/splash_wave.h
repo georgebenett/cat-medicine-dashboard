@@ -10,5 +10,8 @@
 #define SPLASH_WAVE_MS 3000
 #define SPLASH_WAVE_START_MS 300 // the line appears, and the sound starts
 
-/** Draw the frame at `ms` as RGB565. `cov` is scratch, one byte per pixel. */
-void splash_wave_render(uint16_t *px, uint8_t *cov, int ms);
+typedef struct { int x0, y0, x1, y1; } splash_box_t; // x1, y1 exclusive
+
+/** Draw the frame at `ms` as RGB565. `cov` is scratch, one byte per pixel; both
+ * start zeroed and stay the caller's between frames. Returns what changed. */
+splash_box_t splash_wave_render(uint16_t *px, uint8_t *cov, int ms);

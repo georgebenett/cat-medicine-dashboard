@@ -1101,8 +1101,12 @@ static void splash_tick(lv_timer_t *t)
         lv_obj_clear_flag(word, LV_OBJ_FLAG_HIDDEN);
         rise_in(word, 12);
     }
-    splash_wave_render(px, cov, ms < SPLASH_WAVE_MS ? ms : SPLASH_WAVE_MS);
-    lv_obj_invalidate(cv);
+    splash_box_t b = splash_wave_render(px, cov, ms < SPLASH_WAVE_MS ? ms : SPLASH_WAVE_MS);
+    if (b.x0 < b.x1) {
+        lv_area_t a = { cv->coords.x1 + b.x0, cv->coords.y1 + b.y0,
+                        cv->coords.x1 + b.x1 - 1, cv->coords.y1 + b.y1 - 1 };
+        lv_obj_invalidate_area(cv, &a);
+    }
 }
 
 static void refresh(void);

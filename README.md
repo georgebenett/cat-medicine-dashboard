@@ -335,7 +335,7 @@ instant without a single network call inside the UI.
 
 Stale data is handled rather than hidden: weather older than three hours is
 greyed out, and a departure board older than 15 minutes is replaced by the
-week strip. A stale departure board is worse than none.
+countdown. A stale departure board is worse than none.
 
 ### Daylight automation
 
