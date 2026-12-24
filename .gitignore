@@ -22,3 +22,6 @@ photos/
 cat.png
 roborock.txt
 roborock.cmd
+
+# the promo clips, 22MB. scripts/promo.swift makes it; copied over with scp.
+promo.vid

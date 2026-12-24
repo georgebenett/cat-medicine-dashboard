@@ -23,6 +23,7 @@
 #include <lvgl/lvgl.h>
 #include "src/ui.h"
 #include "src/touch.h"
+#include "src/promo.h"
 
 #define FB_DEV     "/dev/fb0"
 
@@ -178,6 +179,32 @@ static uint32_t millis(void)
     return (uint32_t)(tv.tv_sec * 1000 + tv.tv_usec / 1000);
 }
 
+/* The promo video writes straight to the framebuffer, so LVGL is left alone
+ * until it ends and then repaints everything. */
+static int promo_on, promo_held;
+int ui_promo(int on)
+{
+    if (on == promo_on) return 0;
+    if (on && promo_open()) return -1;
+    if (!on) {
+        promo_close();
+        lv_obj_invalidate(lv_scr_act());
+    }
+    promo_on = on;
+    promo_held = 1;
+    return 0;
+}
+
+/* A new tap ends it; the finger still down from starting it does not. */
+static void promo_run(void)
+{
+    lv_indev_data_t d = { 0 };
+    touch_read(NULL, &d);
+    int down = d.state == LV_INDEV_STATE_PRESSED, tap = down && !promo_held;
+    promo_held = down;
+    if (tap || promo_step(millis(), fbmem, fb_stride) < 0) ui_promo(0);
+}
+
 /* Partial buffers, sized in LOGICAL (post-rotation) width.
  * NOT full_refresh: LVGL 8.3 refuses to software-rotate a full-refresh
  * display ("cannot rotate a full refreshed display!") and silently skips
@@ -281,7 +308,8 @@ int main(void)
         uint32_t now = millis();
         lv_tick_inc(now - prev);
         prev = now;
-        lv_timer_handler();
+        if (promo_on) promo_run();
+        else          lv_timer_handler();
         ui_tick();
 
         if (fading) {

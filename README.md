@@ -22,9 +22,14 @@ straight to the framebuffer - no X, no Wayland, no browser.
 
 ![Lights](docs/lights.png)
 
+The look is GB Engineering's: **Light** follows the website's config tool,
+**Dark** the Dual Pro remote. Switch in Settings.
+
+![Dark theme](docs/dark.png)
+
 - **Today** - the photo, whether today is a medicine day, the dose count
   for the week, a Mon..Sun strip, and buttons to log a dose or an event.
-  Once a dose is logged the button becomes *Undo today's dose*: that is
+  Once a dose is logged the button becomes *Undo dose*: that is
   the only way to take back a mis-tap. *Log event* asks which kind,
   vomiting or food.
 - **Calendar** - a month grid, green dot for a dose and red for vomiting,
@@ -247,6 +252,21 @@ of the day. The running order is shuffled once with a fixed seed rather
 than left alphabetical, so a month does not land entirely inside one import
 batch.
 
+### Promo videos
+
+Hold the photo and the GB remote promos play full screen, on a loop, until
+a tap. They also stop when a dose becomes overdue. `src/promo.c` feeds them
+to the Pi's H.264 decoder, which writes the panel's RGB565 directly, so it
+needs no player installed and holds 30fps. The clips live in `promo.vid`,
+gitignored like the photos. Make it on a Mac:
+
+```sh
+swift scripts/promo.swift promo.vid film.mp4 teaser.mp4
+scp promo.vid raspi:cat-medicine-dashboard/
+```
+
+### Photo files
+
 Photos load at runtime through LVGL's POSIX filesystem driver, *not*
 compiled in as C arrays, so changing them needs no rebuild.
 
@@ -431,9 +451,13 @@ Things that cost real debugging time, kept here so they cost it once:
   gesture callbacks never run while click callbacks always do, with a real
   finger and with synthetic evdev input alike. Clearing `SCROLLABLE` off
   the layers made no difference. The rail is driven by taps.
-- **Only ASCII, U+00B0 and U+2022 exist in the built-in fonts**, plus the
-  `LV_SYMBOL_*` glyphs. A middle dot (U+00B7) renders as a tofu box. Check
-  `unicode_list_1` in `lvgl/src/font/lv_font_montserrat_*.c` first.
+- **The fonts hold ASCII and Latin-1**, and fall back to Montserrat for the
+  `LV_SYMBOL_*` glyphs. Anything else renders as a tofu box: add it to the
+  range in `scripts/fonts.sh`.
+- **Scaling a rounded button needs `LV_COLOR_SCREEN_TRANSP 1`.** Without it
+  LVGL cannot make the layer and the button vanishes while pressed.
+- **Greys tint in RGB565.** Pick shades whose red, green and blue still match
+  after rounding to 5, 6 and 5 bits; `0x262626` comes out green.
 - **Objects depend on `lv_conf.h`** in the Makefile - it reshapes LVGL's
   structs, and stale `.o` files link fine and then misbehave.
 - **Do not include `lvgl.mk`.** Its first two lines pull in `demos/` and
@@ -444,7 +468,7 @@ Things that cost real debugging time, kept here so they cost it once:
 
 ```
 main.c  Makefile  lv_conf.h      framebuffer + LVGL setup, build
-src/       ui.c and the header-only date/touch logic, plus the clock font
+src/       ui.c, the header-only date/touch logic, promo player, boot animation, fonts
 icons/     button and weather PNGs, loaded at runtime (not compiled in)
 scripts/   the timers' work: weather, transit, hue, backup, wifi, deploy
 systemd/   one unit per script; deploy.sh installs and verifies them
@@ -466,9 +490,8 @@ make test          # date/schedule maths and the touch latch, no panel needed
 ./scripts/run.sh           # foreground, Ctrl+C to quit - stops the service and unbinds fbcon
 ```
 
-The clock face is a **generated font**. LVGL ships Montserrat only up to
-48px, so `src/font_clock_60.c` is a 60px cut containing digits and `:`
-alone - the header in that file has the command to regenerate it.
+The `src/gb_*.c` fonts are **generated** by `scripts/fonts.sh`, which needs
+the font files from the gb_remote_dual_pro repo.
 
 Two things paint into `/dev/fb0` besides the app: the service itself, and
 **fbcon**, the kernel console - `console=tty1` is why kernel messages land
@@ -496,4 +519,9 @@ ssh pi 'head -c 1843200 /dev/fb0' > fb.raw    # 720*1280*2 bytes, RGB565
 
 ## Licence
 
-MIT. The photos of Kim are not included.
+MIT. The photos of Kim are not included. Exceptions:
+
+- `src/splash_wave.*` comes from gb_remote_dual_pro, PolyForm Noncommercial 1.0.0.
+- `src/gb_r*.c`, `src/gb_b*.c` and `src/gb_mark.c` are rendered from Satoshi
+  (Indian Type Foundry), ITF Free Font License.
+- `src/gb_num*.c` are rendered from Bebas Neue (Dharma Type), SIL OFL 1.1.

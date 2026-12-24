@@ -17,3 +17,5 @@ int  ui_backlight_raw(void);
 
 void ui_init(void);
 void ui_tick(void);
+/* main.c: 1 starts the promo video over the UI, 0 stops it. 0 = done. */
+int ui_promo(int on);
