@@ -16,6 +16,7 @@
 #include "splash_wave.h"
 #include "games.h"
 #include "pads.h"
+#include "snow.h"
 
 /* The remote's type: Satoshi Black (b) for titles and buttons, Satoshi Regular
  * (r) for the rest, Bebas Neue for big numbers. Icons fall back to Montserrat.
@@ -97,23 +98,20 @@ static int theme_dark;
 /* The stack sums to exactly BODY_H - change one and change another. The
  * clock takes the space: at arm's length across a room the time is the
  * thing being read, and 40px was not carrying that far. */
-#define STATUS_H  128
+#define TIME_H    180
+#define WX_H      168
+#define SLOT_H    172     /* countdown, week strip or bus times */
 #define BTNS_H    108
-#define CLOCK_H   148
-#define WEEK_H    172
-#define VAC_H     56
-#define STATUS_Y  0
-#define BTNS_Y    (STATUS_H + CARD_GAP)
-#define CLOCK_Y   (BTNS_Y + BTNS_H + CARD_GAP)
-#define WEEK_Y    (CLOCK_Y + CLOCK_H + CARD_GAP)
-#define VAC_Y     (WEEK_Y + WEEK_H + CARD_GAP)
+#define WX_Y      (TIME_H + CARD_GAP)
+#define SLOT_Y    (WX_Y + WX_H + CARD_GAP)
+#define BTNS_Y    (SLOT_Y + SLOT_H + CARD_GAP)
 #define EDGE_W   40      /* swipe-from-here strip */
 #define RAIL_SECS 30     /* auto-hide */
 #define HOME_SECS 30     /* idle on any other screen -> back to Today */
 #define GAME_SECS 120    /* ...but the games get longer */
 #define RIGHT_X  (PHOTO_W + GAP)
 #define RIGHT_W  (BODY_W - RIGHT_X)
-#define BTN_W    ((RIGHT_W - 22) / 2)
+#define BTN_W    ((RIGHT_W - 2 * CARD_GAP) / 3)
 
 /* --- store ---------------------------------------------------------- */
 
@@ -852,11 +850,10 @@ static time_t    pair_until;
  * colour, which drowned the vomiting marks in a wall of green. */
 typedef struct { lv_obj_t *cell, *num, *dots, *dot[2]; } daycell_t;
 
-static lv_obj_t *card_status, *lbl_status, *lbl_status_sub;
-static lv_obj_t *status_dot, *btn_dose, *lbl_btn_dose, *icon_dose, *week_wd[7];
+static lv_obj_t *lbl_home_day, *lbl_status, *week_wd[7];
 static lv_obj_t *lbl_week_no, *lbl_home_clock, *pop_event;
-static lv_obj_t *lbl_home_date, *wx_img, *lbl_wx_temp, *lbl_wx_desc;
-static lv_obj_t *lbl_vac, *arc_week, *lbl_arc;
+static lv_obj_t *lbl_home_date, *wx_img, *lbl_wx_temp, *lbl_wx_desc, *lbl_wx_hilo, *lbl_wx_rain;
+static lv_obj_t *card_vac, *lbl_vac[4];
 static lv_obj_t *card_week, *card_transit, *lbl_trip[SHOW_TRIPS];
 static int overdue_now;
 static daycell_t week_cell[7], cal_cell[42];
@@ -899,6 +896,15 @@ lv_obj_t *text(lv_obj_t *parent, int x, int y, const char *s,
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_obj_set_pos(l, x, y);
     return l;
+}
+
+static int xmas;                         /* this UI was built to catch the snow */
+
+static lv_obj_t *card(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    lv_obj_t *c = box(parent, x, y, w, h, C_SURF1, 28);
+    if (xmas) snow_catch(c);
+    return c;
 }
 
 static lv_obj_t *dot(lv_obj_t *parent, int d, uint32_t color)
@@ -973,7 +979,6 @@ static void move_x(void *o, int32_t v)     { lv_obj_set_x(o, v); }
 static void move_y(void *o, int32_t v)     { lv_obj_set_y(o, v); }
 static void move_ty(void *o, int32_t v)    { lv_obj_set_style_translate_y(o, v, 0); }
 static void move_opa(void *o, int32_t v)   { lv_obj_set_style_opa(o, v, 0); }
-static void move_arc(void *o, int32_t v)   { lv_arc_set_value(o, v); }
 
 /* Starting a second one on the same property replaces the first. */
 static void glide(lv_obj_t *o, lv_anim_exec_xcb_t cb, int from, int to, int ms, int delay,
@@ -1019,6 +1024,7 @@ static lv_obj_t *flat_btn(lv_obj_t *parent)
     lv_obj_set_style_transform_zoom(b, 246, LV_STATE_PRESSED);    /* 256 * .96 */
     lv_obj_set_style_transition(b, &up, 0);
     lv_obj_set_style_transition(b, &down, LV_STATE_PRESSED);
+    if (xmas) snow_button(b);
     return b;
 }
 
@@ -1099,75 +1105,8 @@ static void splash_tick(lv_timer_t *t)
     lv_obj_invalidate(cv);
 }
 
-/* Snow over every screen on Christmas Eve and Christmas Day, except during a
- * game. Few flakes on purpose: past 32 changed areas LVGL redraws the lot. */
-#define FLAKES 24
-static struct { float x, y, speed; int d, phase; } flake[FLAKES];
-
-static lv_area_t flake_area(int i)
-{
-    int x = (int)flake[i].x + lv_trigo_sin((flake[i].phase + (int)flake[i].y) % 360) * 14 / 32768;
-    int y = (int)flake[i].y;
-    return (lv_area_t){ x, y, x + flake[i].d - 1, y + flake[i].d - 1 };
-}
-static void snow_draw_cb(lv_event_t *e)
-{
-    lv_draw_rect_dsc_t d;
-    lv_draw_rect_dsc_init(&d);
-    d.radius = LV_RADIUS_CIRCLE;
-    d.bg_color = lv_color_hex(theme_dark ? 0xFFFFFF : 0x8FBCE6);     /* white is lost on the light cards */
-    for (int i = 0; i < FLAKES; i++) {
-        lv_area_t a = flake_area(i);
-        lv_draw_rect(lv_event_get_draw_ctx(e), &d, &a);
-    }
-}
-static void snow_tick(lv_timer_t *t)
-{
-    static uint32_t last;
-    lv_obj_t *o = t->user_data;
-    int ms = LV_MIN((int)lv_tick_elaps(last), 100);
-    last = lv_tick_get();
-
-    struct tm d = now_tm();
-    if (d.tm_mon != 11 || (d.tm_mday != 24 && d.tm_mday != 25) || games_active()) {
-        if (!lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
-    for (int i = 0; i < FLAKES; i++) {
-        lv_area_t was = flake_area(i), now;
-        flake[i].y += flake[i].speed * ms;
-        if (flake[i].y > SCR_H) {
-            flake[i].y = -flake[i].d;
-            flake[i].x = rand() % SCR_W;
-            lv_obj_invalidate_area(o, &was);
-            continue;
-        }
-        now = flake_area(i);
-        if (now.x1 == was.x1 && now.y1 == was.y1) continue;
-        _lv_area_join(&now, &now, &was);
-        lv_obj_invalidate_area(o, &now);
-    }
-}
-static void build_snow(void)
-{
-    lv_obj_t *o = lv_obj_create(lv_layer_sys());
-    lv_obj_remove_style_all(o);
-    lv_obj_set_size(o, SCR_W, SCR_H);
-    lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(o, snow_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
-    for (int i = 0; i < FLAKES; i++) {
-        flake[i].d = 5 + i % 7;                        /* big ones are near, so they fall faster */
-        flake[i].speed = (20 + flake[i].d * 5) / 1000.0f;
-        flake[i].x = rand() % SCR_W;
-        flake[i].y = rand() % SCR_H;
-        flake[i].phase = rand() % 360;
-    }
-    lv_timer_create(snow_tick, 40, o);
-}
-
 static void refresh(void);
+static void event_cb(lv_event_t *e);
 static void refresh_clean(void);
 static void refresh_games(void);
 
@@ -1235,15 +1174,6 @@ static void show_screen(int i)
 }
 
 static void rail_cb(lv_event_t *e)   { show_screen((int)(intptr_t)lv_event_get_user_data(e)); }
-static void dose_cb(lv_event_t *e)
-{
-    (void)e;
-    long today = today_num();
-    if (evt_on_day(today, 'm')) { store_remove_day(today, 'm'); toast("Today's dose cleared"); }
-    else                        { store_append('m');            toast("Dose logged"); }
-    refresh();
-    rise_in(lv_obj_get_child(btn_dose, 0), 8);
-}
 /* lv_msgbox defaults to LV_DPI_DEF*2 = 260px wide with 86px buttons. On a
  * 1280px panel with 24pt text that clips the labels ("Vomiting" alone is
  * wider than its button), so every dialog gets sized explicitly. */
@@ -1297,9 +1227,15 @@ static lv_obj_t *dialog(const char *title, const char *body,
 static void pop_pick_cb(lv_event_t *e)
 {
     char t = (char)(intptr_t)lv_event_get_user_data(e);
+    long today = today_num();
     lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
-    store_append(t);
-    toast(t == 'v' ? "Vomiting logged" : "Food logged");
+    if (t == 'm' && evt_on_day(today, 'm')) {          /* one a day: the second tap takes it back */
+        store_remove_day(today, 'm');
+        toast("Today's medicine removed");
+    } else {
+        store_append(t);
+        toast(t == 'm' ? "Medicine logged" : t == 'v' ? "Vomiting logged" : "Food logged");
+    }
     refresh();
 }
 
@@ -1693,7 +1629,7 @@ static void photo_hold_cb(lv_event_t *e)
 
 static void build_photo(lv_obj_t *parent, int x, int y, int w, int h)
 {
-    lv_obj_t *c = box(parent, x, y, w, h, C_SURF1, 28);
+    lv_obj_t *c = card(parent, x, y, w, h);
     lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(c, photo_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(c, photo_hold_cb, LV_EVENT_LONG_PRESSED, NULL);
@@ -1722,125 +1658,52 @@ static void build_home(lv_obj_t *s)
 {
     build_photo(s, 0, 0, PHOTO_W, PHOTO_H);
 
-    card_status = box(s, RIGHT_X, STATUS_Y, RIGHT_W, STATUS_H, C_SURF1, 28);
-    status_dot     = dot(card_status, 14, C_OK_FILL);
-    lbl_status     = text(card_status, 0, 0, "", &gb_b32, C_TEXT);
-    lbl_status_sub = text(card_status, 0, 0, "", &gb_r24, C_TEXT2);
-    /* Centred off the fonts' own line heights rather than measured by eye,
-     * so changing a size does not silently leave the block off-centre. */
-    {
-        int h1 = lv_font_get_line_height(&gb_b32);
-        int h2 = lv_font_get_line_height(&gb_r24);
-        int blk = h1 + 10 + h2;
-        lv_obj_align(lbl_status,     LV_ALIGN_LEFT_MID, 62, -(blk - h1) / 2);
-        lv_obj_align(lbl_status_sub, LV_ALIGN_LEFT_MID, 62,  (blk - h2) / 2);
-        lv_obj_align(status_dot,     LV_ALIGN_LEFT_MID, 32, -(blk - h1) / 2);
-    }
-
-    /* Doses this week, as the remote draws a battery. */
-    arc_week = lv_arc_create(card_status);
-    lv_obj_set_size(arc_week, 96, 96);
-    lv_obj_align(arc_week, LV_ALIGN_RIGHT_MID, -26, 4);
-    lv_arc_set_bg_angles(arc_week, 140, 40);
-    lv_arc_set_range(arc_week, 0, 1000);
-    lv_arc_set_value(arc_week, 0);
-    lv_obj_remove_style(arc_week, NULL, LV_PART_KNOB);
-    lv_obj_clear_flag(arc_week, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(arc_week, 8, 0);
-    lv_obj_set_style_arc_width(arc_week, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc_week, lv_color_hex(C_BORDER), 0);
-    lv_obj_set_style_arc_color(arc_week, lv_color_hex(C_OK_FILL), LV_PART_INDICATOR);
-    lbl_arc = text(arc_week, 0, 0, "", &gb_b24, C_TEXT);
-    lv_obj_center(lbl_arc);
-
-    int bw = BTN_W;
-    btn_dose = flat_btn(s);
-    lv_obj_set_pos(btn_dose, RIGHT_X, BTNS_Y);
-    lv_obj_set_size(btn_dose, bw, BTNS_H);
-    lv_obj_set_style_bg_color(btn_dose, lv_color_hex(C_ACC_FILL), 0);
-    /* Explicit, so the fit is arithmetic rather than theme-dependent:
-     * BTN_W 291 - 20 = 271 usable, and the widest label
-     * "<refresh>  Undo today's dose" measures 257 at montserrat_24. */
-    lv_obj_set_style_pad_hor(btn_dose, 10, 0);
-    lv_obj_add_event_cb(btn_dose, dose_cb, LV_EVENT_CLICKED, NULL);
-    /* Icon + label in a flex row. LVGL's symbol font has no pill glyph, so
-     * it is a small PNG loaded at runtime like the photos - flex skips
-     * hidden children, so hiding it re-centres the label on its own. */
-    lv_obj_t *row = lv_obj_create(btn_dose);
-    lv_obj_remove_style_all(row);
-    /* lv_obj_create() is CLICKABLE by default and remove_style_all() does not
-     * touch flags. Centred over the button, the row swallowed every tap that
-     * landed on the icon or label - i.e. the middle, where people actually
-     * press - so only edge taps reached btn_dose. */
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 16, 0);
-    lv_obj_center(row);
-
-    icon_dose = lv_img_create(row);
-    if (access("icons/pill.png", R_OK) == 0) lv_img_set_src(icon_dose, "A:icons/pill.png");
-    else printf("icons/pill.png missing - button shows text only\n");
-    lv_obj_set_style_img_recolor(icon_dose, lv_color_hex(C_ACC_ON), 0);
-    lv_obj_set_style_img_recolor_opa(icon_dose, LV_OPA_COVER, 0);
-
-    lbl_btn_dose = lv_label_create(row);
-    /* 24, not 28: the button is BTN_W (310px) wide and the toggled label
-     * "<refresh>  Undo today's dose" overflows at 28. Same size in both
-     * states so the button does not visibly resize its text on tap. */
-    lv_obj_set_style_text_font(lbl_btn_dose, &gb_b28, 0);
-    lv_obj_set_style_text_color(lbl_btn_dose, lv_color_hex(C_ACC_ON), 0);
-    lv_label_set_text(lbl_btn_dose, "Log dose given");
-
-    lv_obj_t *b2 = flat_btn(s);
-    lv_obj_set_pos(b2, RIGHT_X + bw + 22, BTNS_Y);
-    lv_obj_set_size(b2, bw, BTNS_H);
-    lv_obj_set_style_bg_color(b2, lv_color_hex(C_BORDER_ST), 0);
-    lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(b2, 0, 0);
-    lv_obj_set_style_pad_hor(b2, 10, 0);
-    lv_obj_add_event_cb(b2, event_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *l2 = text(b2, 0, 0, LV_SYMBOL_WARNING "  Log event", &gb_b28, C_TEXT);
-    lv_obj_center(l2);
-
-    /* Clock and weather share one card in the gap between the buttons and
-     * the week strip: time and date left, conditions right. */
-    lv_obj_t *ck = box(s, RIGHT_X, CLOCK_Y, RIGHT_W, CLOCK_H, C_SURF1, 28);
+    /* Time and temperature are what the panel is read for from across the
+     * room: same size, same place in two matching cards, details at right. */
+    lv_obj_t *ck = card(s, RIGHT_X, 0, RIGHT_W, TIME_H);
     lbl_home_clock = text(ck, 0, 0, "", &gb_num120, C_TEXT);
-    lbl_home_date  = text(ck, 0, 0, "", &gb_r20, C_TEXT2);
-    {
-        int hc = lv_font_get_line_height(&gb_num120);
-        int hd = lv_font_get_line_height(&gb_r20);
-        int blk = hc + 6 + hd;
-        lv_obj_align(lbl_home_clock, LV_ALIGN_LEFT_MID, 22, -(blk - hc) / 2);
-        lv_obj_align(lbl_home_date,  LV_ALIGN_LEFT_MID, 28,  (blk - hd) / 2);
-    }
+    lbl_home_day   = text(ck, 0, 0, "", &gb_b32, C_TEXT);
+    lbl_home_date  = text(ck, 0, 0, "", &gb_r24, C_TEXT2);
+    lbl_status     = text(ck, 0, 0, "", &gb_r24, C_MUTED);
 
-    wx_img = lv_img_create(ck);
+    lv_obj_t *wx = card(s, RIGHT_X, WX_Y, RIGHT_W, WX_H);
+    lbl_wx_temp = text(wx, 0, 0, "", &gb_num120, C_TEXT);
+    wx_img = lv_img_create(wx);
     lv_obj_set_style_img_recolor(wx_img, lv_color_hex(C_TEXT), 0);
     lv_obj_set_style_img_recolor_opa(wx_img, LV_OPA_COVER, 0);
-    lv_obj_align(wx_img, LV_ALIGN_RIGHT_MID, -26, 0);
+    lbl_wx_desc = text(wx, 0, 0, "", &gb_b32, C_TEXT);
+    lbl_wx_hilo = text(wx, 0, 0, "", &gb_r24, C_TEXT2);
+    lbl_wx_rain = text(wx, 0, 0, "", &gb_r24, C_MUTED);
 
-    lbl_wx_temp = text(ck, 0, 0, "", &gb_num48, C_TEXT);
-    lbl_wx_desc = text(ck, 0, 0, "", &gb_r20, C_TEXT2);
-    {
-        int ht = lv_font_get_line_height(&gb_num48);
-        int hw = lv_font_get_line_height(&gb_r20);
-        int blk = ht + 4 + hw;
-        lv_obj_align(lbl_wx_temp, LV_ALIGN_RIGHT_MID, -100, -(blk - ht) / 2);
-        lv_obj_align(lbl_wx_desc, LV_ALIGN_RIGHT_MID, -100,  (blk - hw) / 2);
+    lv_obj_t *side[2][3] = { { lbl_home_day, lbl_home_date, lbl_status },
+                             { lbl_wx_desc, lbl_wx_hilo, lbl_wx_rain } };
+    lv_obj_align(lbl_home_clock, LV_ALIGN_LEFT_MID, 32, 4);
+    lv_obj_align(lbl_wx_temp, LV_ALIGN_LEFT_MID, 32, 4);
+    lv_obj_align(wx_img, LV_ALIGN_LEFT_MID, 240, 0);
+    lv_img_set_zoom(wx_img, 400);
+    for (int c = 0; c < 2; c++)
+        for (int i = 0; i < 3; i++) lv_obj_align(side[c][i], LV_ALIGN_LEFT_MID, 370, (i - 1) * 40);
+
+    /* The countdown, until it is over; then the week strip has the slot. */
+    static const char *unit[4] = { "days", "hours", "min", "sec" };
+    card_vac = card(s, RIGHT_X, SLOT_Y, RIGHT_W, SLOT_H);
+    text(card_vac, 32, 20, "Vacation in", &gb_r24, C_TEXT2);
+    for (int i = 0; i < 4; i++) {
+        lbl_vac[i] = text(card_vac, 32 + i * 169, 62, "", &gb_num48, C_TEXT);
+        text(card_vac, 32 + i * 169, 118, unit[i], &gb_r20, C_MUTED);
     }
 
-    lv_obj_t *vc = box(s, RIGHT_X, VAC_Y, RIGHT_W, VAC_H, C_SURF1, 28);
-    lbl_vac = text(vc, 0, 0, "", &gb_b28, C_TEXT);
-    lv_obj_center(lbl_vac);
+    vac_button(s, RIGHT_X, BTNS_Y, BTN_W, BTNS_H, C_ACC_FILL, LV_SYMBOL_CHARGE "  Lights", rail_cb, 2, NULL);
+    vac_button(s, RIGHT_X + BTN_W + CARD_GAP, BTNS_Y, BTN_W, BTNS_H, C_BORDER_ST,
+               LV_SYMBOL_PLAY "  Games", rail_cb, 5, NULL);
+    vac_button(s, RIGHT_X + 2 * (BTN_W + CARD_GAP), BTNS_Y, BTN_W, BTNS_H, C_BORDER_ST,
+               LV_SYMBOL_EDIT "  Log", event_cb, 0, NULL);
 
-    lv_obj_t *wk = box(s, RIGHT_X, WEEK_Y, RIGHT_W, WEEK_H, C_SURF1, 28);
+    lv_obj_t *wk = card(s, RIGHT_X, SLOT_Y, RIGHT_W, SLOT_H);
     card_week = wk;
     /* header, weekday row, day cells - centred as one block. */
     int hh = lv_font_get_line_height(&gb_r20);
-    int wk_top = (WEEK_H - (hh + 16 + hh + 6 + 62)) / 2;
+    int wk_top = (SLOT_H - (hh + 16 + hh + 6 + 62)) / 2;
     int wd_y   = wk_top + hh + 16;
     int cell_y = wd_y + hh + 6;
     text(wk, 30, wk_top, "This week", &gb_r20, C_TEXT2);
@@ -1880,19 +1743,21 @@ static void pop_row(int idx, int rows, const char *icon, const char *label,
 }
 
 /* On lv_layer_top so it floats over whatever screen is showing, positioned
- * just under the Log event button in absolute screen coordinates. */
+ * just above the Log button in absolute screen coordinates. */
 static void build_event_popover(void)
 {
-    const int x = BODY_X + RIGHT_X + BTN_W + 22;
-    const int y = PAD + BTNS_Y + BTNS_H + 10;
-    pop_event = box(lv_layer_top(), x, y, POP_W, 2 * POP_RH + 16, C_BORDER_ST, 18);
+    const int h = 3 * POP_RH + 16;
+    const int x = BODY_X + BODY_W - POP_W;
+    const int y = PAD + BTNS_Y - 24 - h;               /* 24: clear of snow on the button */
+    pop_event = box(lv_layer_top(), x, y, POP_W, h, C_BORDER_ST, 18);
     lv_obj_set_style_pad_all(pop_event, 8, 0);
     lv_obj_set_style_border_width(pop_event, 1, 0);
     lv_obj_set_style_border_color(pop_event, lv_color_hex(C_BORDER), 0);
     lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
 
-    pop_row(0, 2, LV_SYMBOL_WARNING, "Vomiting", C_BAD_TEXT, 'v');
-    pop_row(1, 2, LV_SYMBOL_PLUS,    "Food",     C_TEXT,     'f');
+    pop_row(0, 3, LV_SYMBOL_WARNING, "Vomiting", C_BAD_TEXT, 'v');
+    pop_row(1, 3, LV_SYMBOL_PLUS,    "Food",     C_TEXT,     'f');
+    pop_row(2, 3, LV_SYMBOL_OK,      "Medicine", C_TEXT,     'm');
 }
 
 /* Same rect as the week strip; refresh_home shows one or the other. The
@@ -1900,12 +1765,12 @@ static void build_event_popover(void)
  * Swedish vowels - LV_SYMBOL_RIGHT and plain spellings instead. */
 static void build_transit(lv_obj_t *s)
 {
-    card_transit = box(s, RIGHT_X, WEEK_Y, RIGHT_W, WEEK_H, C_SURF1, 28);
+    card_transit = card(s, RIGHT_X, SLOT_Y, RIGHT_W, SLOT_H);
     lv_obj_add_flag(card_transit, LV_OBJ_FLAG_HIDDEN);
 
     int hh = lv_font_get_line_height(&gb_r20);
     int ht = lv_font_get_line_height(&gb_r24);
-    int top = (WEEK_H - (hh + 16 + (SHOW_TRIPS - 1) * 42 + ht)) / 2;
+    int top = (SLOT_H - (hh + 16 + (SHOW_TRIPS - 1) * 42 + ht)) / 2;
     text(card_transit, 30, top, "Varnhem " LV_SYMBOL_RIGHT " Scheeleparken",
          &gb_r20, C_TEXT2);
     for (int i = 0; i < SHOW_TRIPS; i++)
@@ -2165,7 +2030,7 @@ static void auto_btn_cb(lv_event_t *e)
 static void build_lights(lv_obj_t *s)
 {
     for (int i = 0; i < MAX_ROOMS; i++) {
-        lv_obj_t *c = box(s, 0, 0, BODY_W, 100, C_SURF1, 28);
+        lv_obj_t *c = card(s, 0, 0, BODY_W, 100);
         lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(c, LV_OBJ_FLAG_PRESS_LOCK);
@@ -2463,7 +2328,7 @@ lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
 
 static void build_clean(lv_obj_t *s)
 {
-    lv_obj_t *bar = box(s, 0, 0, BODY_W, VAC_BAR_H, C_SURF1, 28);
+    lv_obj_t *bar = card(s, 0, 0, BODY_W, VAC_BAR_H);
     lbl_vac_state = text(bar, 0, 0, "", &gb_b32, C_TEXT);
     lv_obj_align(lbl_vac_state, LV_ALIGN_LEFT_MID, 32, 0);
     lbl_vac_batt = text(bar, 0, 0, "", &gb_b28, C_TEXT2);
@@ -2574,7 +2439,7 @@ static void pair_cb(lv_event_t *e)
 
 static void build_games(lv_obj_t *s)
 {
-    lv_obj_t *bar = box(s, 0, 0, BODY_W, 96, C_SURF1, 28);
+    lv_obj_t *bar = card(s, 0, 0, BODY_W, 96);
     lv_obj_align(text(bar, 0, 0, "Games", &gb_b32, C_TEXT), LV_ALIGN_LEFT_MID, 32, 0);
     static const uint32_t pc[PADS] = { C_P1, C_P2 };
     for (int p = 0; p < PADS; p++) {
@@ -2607,7 +2472,7 @@ static void build_games(lv_obj_t *s)
     int w = (BODY_W - 2 * CARD_GAP) / 3, y = 96 + CARD_GAP;
     lv_obj_t *art[N_GAMES];
     for (int i = 0; i < N_GAMES; i++) {
-        lv_obj_t *c = game_card[i] = box(s, i * (w + CARD_GAP), y, w, BODY_H - y, C_SURF1, 28);
+        lv_obj_t *c = game_card[i] = card(s, i * (w + CARD_GAP), y, w, BODY_H - y);
         lv_obj_set_style_border_width(c, 6, 0);
         lv_obj_add_event_cb(c, game_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         art[i] = box(c, 18, 18, w - 48, 290, 0x000000, 20);
@@ -2673,7 +2538,7 @@ static void build_settings(lv_obj_t *s)
     const int VX = 300;
     const int SLD_W = 380, SLD_H = 12;      /* the first pass was full-width and 26 thick */
 
-    settings_group = box(s, 0, 0, BODY_W, SET_ROWS * SET_RH, C_SURF1, 28);
+    settings_group = card(s, 0, 0, BODY_W, SET_ROWS * SET_RH);
     lv_obj_t *r = settings_row(0, LV_SYMBOL_EYE_OPEN, "Backlight");
     ui_backlight_slider = lv_slider_create(r);
     lv_obj_set_size(ui_backlight_slider, SLD_W, SLD_H);
@@ -2786,57 +2651,32 @@ static int dose_overdue(const struct tm *t, int is_med_day, const evt_t *given)
     return t->tm_hour * 60 + t->tm_min >= reminder_h * 60 + reminder_m;
 }
 
+/* Seconds to 31 Dec 15:30 local.
+ * ponytail: year hardcoded, bump it (or move to cat_cfg.txt) for the next trip. */
+static long vac_left(void)
+{
+    struct tm go = { .tm_year = 2026 - 1900, .tm_mon = 11, .tm_mday = 31,
+                     .tm_hour = 15, .tm_min = 30, .tm_isdst = -1 };
+    return (long)difftime(mktime(&go), time(NULL));
+}
+
 static void refresh_home(const struct tm *t, long today)
 {
-    char buf[256];
     int is_med_day = (med_mask >> t->tm_wday) & 1;
     const evt_t *given = evt_on_day(today, 'm');
-
     long mon = sched_monday(today);
-    int done = count_between(mon, mon + 6, 'm');
-    int per_week = scheduled_per_week();
-    int nx = sched_next_wday(med_mask, t->tm_wday);
     int overdue = dose_overdue(t, is_med_day, given);
 
-    int arc_was = lv_arc_get_value(arc_week);
-    int arc_to = per_week ? LV_MIN(done, per_week) * 1000 / per_week : 0;
-    lv_label_set_text_fmt(lbl_arc, "%d/%d", done, per_week);
-    if (arc_to != arc_was) {
-        glide(arc_week, move_arc, arc_was, arc_to, 1000, 0, NULL);
-    }
+    lv_label_set_text_fmt(lbl_home_clock, "%02d:%02d", t->tm_hour, t->tm_min);
+    lv_label_set_text(lbl_home_day, DAY[t->tm_wday]);
+    lv_label_set_text_fmt(lbl_home_date, "%d %s", t->tm_mday, MONTH[t->tm_mon]);
+    /* Medicine only speaks up on a day it is scheduled and not yet given. */
+    if (overdue)                   lv_label_set_text(lbl_status, "Medicine overdue");
+    else if (is_med_day && !given) lv_label_set_text(lbl_status, "Medicine day");
+    else                           lv_label_set_text_fmt(lbl_status, "Week %d", sched_iso_week(today));
+    lv_obj_set_style_text_color(lbl_status, lv_color_hex(overdue ? C_BAD_TEXT : C_MUTED), 0);
+    lv_obj_set_style_text_opa(lbl_status, LV_OPA_COVER, 0);
 
-    uint32_t accent = C_MUTED;
-    if (given)           accent = C_OK_FILL;
-    else if (overdue)    accent = C_BAD_FILL;
-    else if (is_med_day) accent = C_OK_FILL;
-
-    if (given) {
-        lv_label_set_text(lbl_status, "Dose logged today");
-        snprintf(buf, sizeof buf, "at %02d:%02d " LV_SYMBOL_BULLET " dose %d of %d this week",
-                 given->h, given->mi, done, per_week);
-    } else if (overdue) {
-        lv_label_set_text(lbl_status, "Dose overdue");
-        snprintf(buf, sizeof buf, "due at %02d:%02d " LV_SYMBOL_BULLET " not logged yet", reminder_h, reminder_m);
-    } else if (is_med_day) {
-        lv_label_set_text(lbl_status, "Medicine day");
-        snprintf(buf, sizeof buf, "%s " LV_SYMBOL_BULLET " dose %d of %d this week " LV_SYMBOL_BULLET " next: %s",
-                 DAY[t->tm_wday], done + 1, per_week, nx >= 0 ? DAY[nx] : "not set");
-    } else {
-        lv_label_set_text(lbl_status, "No medicine today");
-        if (nx >= 0) snprintf(buf, sizeof buf, "%s " LV_SYMBOL_BULLET " next dose: %s", DAY[t->tm_wday], DAY[nx]);
-        else         snprintf(buf, sizeof buf, "No days scheduled - set them in Settings");
-    }
-    lv_label_set_text(lbl_status_sub, buf);
-
-    /* Overdue pulses the dot and reddens the title. The old version flashed
-     * the whole card, which was hard to look at and buried the text. One
-     * opacity swap per second in ui_tick, no animation - cheap on a
-     * software-rotated panel. */
-    lv_obj_set_style_bg_color(status_dot, lv_color_hex(accent), 0);
-    lv_obj_set_style_bg_opa(status_dot,
-                            (overdue && !blink_on) ? LV_OPA_30 : LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(lbl_status,
-                                lv_color_hex(overdue ? C_BAD_TEXT : C_TEXT), 0);
     transit_load();
     /* Filtered here, not in transit.py: the file is rewritten every five
      * minutes but read every minute, so a departure that was catchable at
@@ -2860,25 +2700,22 @@ static void refresh_home(const struct tm *t, long today)
         }
         for (int i = shown; i < SHOW_TRIPS; i++) lv_label_set_text(lbl_trip[i], "");
     }
-    if (shown) {
-        lv_obj_clear_flag(card_transit, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(card_week, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(card_transit, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(card_week, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *slot[3] = { card_transit, card_vac, card_week };
+    int pick = shown ? 0 : vac_left() > 0 ? 1 : 2;
+    for (int i = 0; i < 3; i++) {
+        if (i == pick) lv_obj_clear_flag(slot[i], LV_OBJ_FLAG_HIDDEN);
+        else           lv_obj_add_flag(slot[i], LV_OBJ_FLAG_HIDDEN);
     }
 
     if (overdue && !overdue_now) ui_promo(0);    /* a due dose outranks the promos */
     overdue_now = overdue;
     lv_label_set_text_fmt(lbl_week_no, "Week %d", sched_iso_week(today));
-    lv_label_set_text_fmt(lbl_home_clock, "%02d:%02d", t->tm_hour, t->tm_min);
-    lv_label_set_text_fmt(lbl_home_date, "%s %d %s",
-                          DAY[t->tm_wday], t->tm_mday, MONTH[t->tm_mon]);
-
     weather_load();
     if (wx_code < 0) {
         lv_label_set_text(lbl_wx_temp, "--");
-        lv_label_set_text(lbl_wx_desc, "no data");
+        lv_label_set_text(lbl_wx_desc, "No weather yet");
+        lv_label_set_text(lbl_wx_hilo, "");
+        lv_label_set_text(lbl_wx_rain, "");
         lv_obj_add_flag(wx_img, LV_OBJ_FLAG_HIDDEN);
     } else {
         /* Older than three hours means the fetch has been failing, so say so
@@ -2888,35 +2725,17 @@ static void refresh_home(const struct tm *t, long today)
         lv_img_set_src(wx_img, wx_icon_file(wx_code));
         lv_obj_set_style_img_opa(wx_img, stale ? LV_OPA_40 : LV_OPA_COVER, 0);
         lv_label_set_text_fmt(lbl_wx_temp, "%d\xC2\xB0", wx_temp);
-        char head[24];
-        if (wx_rain_from < 0)
-            snprintf(head, sizeof head, "%.14s", wx_words(wx_code));
-        else if (wx_rain_from <= t->tm_hour)
-            /* The hour we are already in reads as past tense if you print
-             * it: at 11:19, "Rain 11:00" looks like it has been and gone. */
-            snprintf(head, sizeof head, "Rain now");
-        else
-            snprintf(head, sizeof head, "Rain %02d:00", wx_rain_from);
-        lv_label_set_text_fmt(lbl_wx_desc, "%s  %d\xC2\xB0/%d\xC2\xB0",
-                              head, wx_hi, wx_lo);
+        lv_label_set_text(lbl_wx_desc, wx_words(wx_code));
+        lv_label_set_text_fmt(lbl_wx_hilo, "High %d\xC2\xB0  Low %d\xC2\xB0", wx_hi, wx_lo);
+        /* The hour we are already in reads as past tense if you print it: at
+         * 11:19, "Rain from 11:00" looks like it has been and gone. */
+        if (wx_rain_from < 0)                 lv_label_set_text(lbl_wx_rain, "No rain expected");
+        else if (wx_rain_from <= t->tm_hour)  lv_label_set_text(lbl_wx_rain, "Rain now");
+        else                                  lv_label_set_text_fmt(lbl_wx_rain, "Rain from %02d:00", wx_rain_from);
         lv_obj_set_style_text_color(lbl_wx_temp,
                                     lv_color_hex(stale ? C_MUTED : C_TEXT), 0);
         lv_obj_set_style_text_color(lbl_wx_desc,
-                                    lv_color_hex(stale ? C_MUTED : C_TEXT2), 0);
-    }
-
-    /* Stays tappable once logged: tapping again clears today's dose, which
-     * is the only way to take back a mis-tap. */
-    if (given) {
-        lv_obj_set_style_bg_color(btn_dose, lv_color_hex(C_BORDER_ST), 0);
-        lv_obj_add_flag(icon_dose, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(lbl_btn_dose, LV_SYMBOL_REFRESH "  Undo dose");
-        lv_obj_set_style_text_color(lbl_btn_dose, lv_color_hex(C_TEXT), 0);
-    } else {
-        lv_obj_set_style_bg_color(btn_dose, lv_color_hex(C_ACC_FILL), 0);
-        lv_obj_clear_flag(icon_dose, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(lbl_btn_dose, "Log dose given");
-        lv_obj_set_style_text_color(lbl_btn_dose, lv_color_hex(C_ACC_ON), 0);
+                                    lv_color_hex(stale ? C_MUTED : C_TEXT), 0);
     }
 
     for (int i = 0; i < 7; i++) {
@@ -2932,18 +2751,16 @@ static void refresh_home(const struct tm *t, long today)
     }
 }
 
-/* Countdown to 31 Dec 15:30 local, called every second from ui_tick.
- * ponytail: year hardcoded, bump it (or move to cat_cfg.txt) for the next trip. */
+/* Called every second from ui_tick; only what changed is redrawn. */
 static void refresh_vacation(void)
 {
-    struct tm go = { .tm_year = 2026 - 1900, .tm_mon = 11, .tm_mday = 31,
-                     .tm_hour = 15, .tm_min = 30, .tm_isdst = -1 };
-    long left = (long)difftime(mktime(&go), time(NULL));
-    if (left > 0)
-        lv_label_set_text_fmt(lbl_vac, LV_SYMBOL_PLAY "  Vacation in  %ldd %02ldh %02ldm %02lds",
-                              left / 86400, left % 86400 / 3600, left % 3600 / 60, left % 60);
-    else
-        lv_label_set_text(lbl_vac, "Vacation time!");
+    long s = LV_MAX(vac_left(), 0);
+    long v[4] = { s / 86400, s % 86400 / 3600, s % 3600 / 60, s % 60 };
+    for (int i = 0; i < 4; i++) {
+        char b[24];
+        snprintf(b, sizeof b, i ? "%02ld" : "%ld", v[i]);
+        if (strcmp(lv_label_get_text(lbl_vac[i]), b)) lv_label_set_text(lbl_vac[i], b);
+    }
 }
 
 static void refresh_calendar(long today)
@@ -3081,7 +2898,7 @@ void ui_init(void)
      * TOUCH_DEBUG in main.c: a way to look at a screen without a finger. */
     const char *sc = getenv("CAT_SCREEN");
     ui_build(sc ? atoi(sc) % N_SCREENS : 0);
-    build_snow();                            /* before the splash, which covers it */
+    snow_init();                             /* before the splash, which covers it */
     if (!sc) splash_tick(lv_timer_create(splash_tick, 33, NULL));
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */
@@ -3103,6 +2920,8 @@ void ui_init(void)
 
 static void ui_build(int screen)
 {
+    struct tm t = now_tm();
+    xmas = snow_day(&t);
     games_stop();
     lv_obj_clean(lv_scr_act());
     lv_obj_clean(lv_layer_top());
@@ -3126,6 +2945,7 @@ static void ui_build(int screen)
     for (int i = 0; i < N_SCREENS; i++) {
         screens[i] = box(scr, BODY_X, PAD, BODY_W, BODY_H, C_BG, 0);
         lv_obj_set_style_bg_opa(screens[i], LV_OPA_0, 0);
+        lv_obj_add_flag(screens[i], LV_OBJ_FLAG_OVERFLOW_VISIBLE);     /* 3D buttons on the bottom row */
     }
     build_home(screens[0]);
     build_transit(screens[0]);
@@ -3191,6 +3011,9 @@ void ui_tick(void)
 
     struct tm t = *localtime(&now);
 
+    if (snow_day(&t) != xmas && !games_active()) ui_build(cur_screen);
+    snow_show(xmas && !games_active(), theme_dark);
+
     if (lbl_toast && toast_until && now >= toast_until) {
         lv_obj_add_flag(lbl_toast, LV_OBJ_FLAG_HIDDEN);
         toast_until = 0;
@@ -3211,8 +3034,8 @@ void ui_tick(void)
     /* Without seconds nothing on screen changes faster than once a minute,
      * so the only per-second work left is the overdue pulse. The clock is
      * set in refresh_home along with everything else. */
-    if (status_dot && overdue_now)
-        lv_obj_set_style_bg_opa(status_dot, blink_on ? LV_OPA_COVER : LV_OPA_30, 0);
+    if (overdue_now)
+        lv_obj_set_style_text_opa(lbl_status, blink_on ? LV_OPA_COVER : LV_OPA_30, 0);
 
     if (cur_screen == 0) refresh_vacation();
 

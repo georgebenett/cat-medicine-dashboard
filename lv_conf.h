@@ -84,6 +84,9 @@
 /*Default display refresh period. LVG will redraw changed areas with this period time*/
 #define LV_DISP_DEF_REFR_PERIOD 30      /*[ms]*/
 
+/*Changed areas per refresh; past this LVGL redraws the whole screen. Falling snow needs more than 32.*/
+#define LV_INV_BUF_SIZE 128
+
 /*Input device read period in milliseconds*/
 #define LV_INDEV_DEF_READ_PERIOD 30     /*[ms]*/
 

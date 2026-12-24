@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define PI 3.14159265f
-#define SEGMENTS 48
+#define SEGMENTS 80
 #define SUBROWS 4 // vertical antialiasing
 
 #define FLOW_START_MS SPLASH_WAVE_START_MS
@@ -18,10 +18,10 @@
 #define WAVE_Y (41.0f * PX)
 #define WAVE_AMP (25.0f * PX)
 #define WAVE_HALF_WIDTH (0.75f * PX)
-#define WAVE_K (2.2f * PI / SPLASH_WAVE_W) // 1.1 periods across the screen
+#define WAVE_K (2.2f * PI / (172 * PX)) // the remote's wavelength: two waves across this panel
 
 /* The slashes in gb_engineering.png, relative to this image. */
-#define SLASH_X (64.65f * PX) // bottom centre of the first one
+#define SLASH_X (SPLASH_WAVE_W / 2 - 21.35f * PX) // bottom centre of the first one
 #define SLASH_PITCH (14.25f * PX)
 #define SLASH_BOTTOM (73.0f * PX)
 #define SLASH_LEAN (14.25f * PX)
@@ -126,7 +126,7 @@ void splash_wave_render(uint16_t *px, uint8_t *cov, int ms) {
       float x = SPLASH_WAVE_W / 2.0f + (SPLASH_WAVE_W + 12 * PX) * (u - 0.5f) * draw;
       /* The split spreads from the centre outwards. */
       float amp = calm * bezier((ms - SPLIT_MS - fabsf(x - SPLASH_WAVE_W / 2.0f) *
-                                 3.5f / PX) / 600, 0.5f, 0, 0.2f, 1);
+                                 600 / SPLASH_WAVE_W) / 600, 0.5f, 0, 0.2f, 1);
       float a = x * WAVE_K - phase - i * 2 * PI / 3;
       float slope = (amp * cosf(a) * WAVE_K * (SPLASH_WAVE_W + 12 * PX) -
                      move * SLASH_HEIGHT) / span;

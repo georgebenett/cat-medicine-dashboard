@@ -27,11 +27,10 @@ The look is GB Engineering's: **Light** follows the website's config tool,
 
 ![Dark theme](docs/dark.png)
 
-- **Today** - the photo, whether today is a medicine day, the dose count
-  for the week, a Mon..Sun strip, and buttons to log a dose or an event.
-  Once a dose is logged the button becomes *Undo dose*: that is
-  the only way to take back a mis-tap. *Log event* asks which kind,
-  vomiting or food.
+- **Today** - the photo, the time and date, the temperature and weather, a
+  countdown to the next trip, and three buttons: Lights, Games and Log. *Log*
+  records vomiting, food or medicine; logging medicine twice on one day takes
+  it back. Medicine is mentioned under the date only on a scheduled day.
 - **Calendar** - a month grid, green dot for a dose and red for vomiting,
   with month/streak/vomiting stats and a recent list. Food is logged and
   listed but deliberately not marked on the grid: it happens most days and
@@ -63,12 +62,13 @@ Every screen except Today returns to Today after 30 seconds untouched, so
 whoever next walks past the panel finds the dose status on it rather than
 whatever was left open.
 
-It snows on 24 and 25 December.
+It snows on 24 and 25 December. The buttons turn 3D, and snow settles on them
+and on the panels until a touch, or its own weight, brings it down.
+`src/snow_phys.h` has the physics and `make test` checks it.
 
-Two extras earn their place on the home screen: the **weather** card says
-when it will next rain rather than what it is doing now, and on weekday
-mornings the week strip is replaced by the **next departures** from the
-local bus stop.
+On weekday mornings the countdown makes way for the **next departures** from the
+local bus stop. After the trip the slot shows the week.
+
 
 ## Hardware
 
@@ -290,7 +290,7 @@ Each photo decodes to 4 bytes per pixel and must fit `LV_MEM_SIZE` (8MB),
 so anything over 6MB decoded is skipped with a line on stdout. A stock
 phone photo is ~4000x3000, which is 48MB.
 
-`pill.png` (the dose button icon) and `wx_*.png` (weather) load the same
+`wx_*.png` (weather) load the same
 way - LVGL's built-in symbol font has no pill or cloud glyph.
 
 ## Games
