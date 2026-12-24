@@ -1099,6 +1099,74 @@ static void splash_tick(lv_timer_t *t)
     lv_obj_invalidate(cv);
 }
 
+/* Snow over every screen on Christmas Eve and Christmas Day, except during a
+ * game. Few flakes on purpose: past 32 changed areas LVGL redraws the lot. */
+#define FLAKES 24
+static struct { float x, y, speed; int d, phase; } flake[FLAKES];
+
+static lv_area_t flake_area(int i)
+{
+    int x = (int)flake[i].x + lv_trigo_sin((flake[i].phase + (int)flake[i].y) % 360) * 14 / 32768;
+    int y = (int)flake[i].y;
+    return (lv_area_t){ x, y, x + flake[i].d - 1, y + flake[i].d - 1 };
+}
+static void snow_draw_cb(lv_event_t *e)
+{
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = lv_color_hex(theme_dark ? 0xFFFFFF : 0x8FBCE6);     /* white is lost on the light cards */
+    for (int i = 0; i < FLAKES; i++) {
+        lv_area_t a = flake_area(i);
+        lv_draw_rect(lv_event_get_draw_ctx(e), &d, &a);
+    }
+}
+static void snow_tick(lv_timer_t *t)
+{
+    static uint32_t last;
+    lv_obj_t *o = t->user_data;
+    int ms = LV_MIN((int)lv_tick_elaps(last), 100);
+    last = lv_tick_get();
+
+    struct tm d = now_tm();
+    if (d.tm_mon != 11 || (d.tm_mday != 24 && d.tm_mday != 25) || games_active()) {
+        if (!lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < FLAKES; i++) {
+        lv_area_t was = flake_area(i), now;
+        flake[i].y += flake[i].speed * ms;
+        if (flake[i].y > SCR_H) {
+            flake[i].y = -flake[i].d;
+            flake[i].x = rand() % SCR_W;
+            lv_obj_invalidate_area(o, &was);
+            continue;
+        }
+        now = flake_area(i);
+        if (now.x1 == was.x1 && now.y1 == was.y1) continue;
+        _lv_area_join(&now, &now, &was);
+        lv_obj_invalidate_area(o, &now);
+    }
+}
+static void build_snow(void)
+{
+    lv_obj_t *o = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, SCR_W, SCR_H);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(o, snow_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+    for (int i = 0; i < FLAKES; i++) {
+        flake[i].d = 5 + i % 7;                        /* big ones are near, so they fall faster */
+        flake[i].speed = (20 + flake[i].d * 5) / 1000.0f;
+        flake[i].x = rand() % SCR_W;
+        flake[i].y = rand() % SCR_H;
+        flake[i].phase = rand() % 360;
+    }
+    lv_timer_create(snow_tick, 40, o);
+}
+
 static void refresh(void);
 static void refresh_clean(void);
 static void refresh_games(void);
@@ -3013,6 +3081,7 @@ void ui_init(void)
      * TOUCH_DEBUG in main.c: a way to look at a screen without a finger. */
     const char *sc = getenv("CAT_SCREEN");
     ui_build(sc ? atoi(sc) % N_SCREENS : 0);
+    build_snow();                            /* before the splash, which covers it */
     if (!sc) splash_tick(lv_timer_create(splash_tick, 33, NULL));
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */

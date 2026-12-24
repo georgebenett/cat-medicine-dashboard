@@ -63,6 +63,8 @@ Every screen except Today returns to Today after 30 seconds untouched, so
 whoever next walks past the panel finds the dose status on it rather than
 whatever was left open.
 
+It snows on 24 and 25 December.
+
 Two extras earn their place on the home screen: the **weather** card says
 when it will next rain rather than what it is doing now, and on weekday
 mornings the week strip is replaced by the **next departures** from the
