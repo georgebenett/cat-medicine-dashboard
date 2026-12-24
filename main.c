@@ -92,6 +92,20 @@ static void fb_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *colo
     lv_disp_flush_ready(drv);
 }
 
+/* Redraw in columns of 16. lv_refr.c keeps "rows per rotated chunk" in an
+ * int16, and with LV_DISP_ROT_MAX_BUF this large an area under 10px wide
+ * overflows it: the flush then gets a negative width and memcpy crashes. The
+ * rail sliding in is where such slivers come from. */
+#define MIN_COLS 16
+_Static_assert(LV_DISP_ROT_MAX_BUF / sizeof(lv_color_t) / MIN_COLS <= INT16_MAX,
+               "rotation chunk overflows lv_coord_t: raise MIN_COLS");
+static void widen_area(lv_disp_drv_t *drv, lv_area_t *a)
+{
+    (void)drv;
+    a->x1 &= ~(MIN_COLS - 1);
+    a->x2 |= MIN_COLS - 1;
+}
+
 static void touch_read(lv_indev_drv_t *drv, lv_indev_data_t *data)
 {
     static int raw_x = 0, raw_y = 0, hw_pressed = 0, deferred = 0;
@@ -260,6 +274,7 @@ int main(void)
     disp_drv.hor_res      = PANEL_W;   /* native; LVGL swaps these for the UI */
     disp_drv.ver_res      = PANEL_H;
     disp_drv.flush_cb     = fb_flush;
+    disp_drv.rounder_cb   = widen_area;
     disp_drv.rotated      = LV_DISP_ROT_90;
     disp_drv.sw_rotate    = 1;
     lv_disp_drv_register(&disp_drv);
