@@ -14,6 +14,8 @@
 #include "sched.h"
 
 #include "splash_wave.h"
+#include "games.h"
+#include "pads.h"
 
 /* The remote's type: Satoshi Black (b) for titles and buttons, Satoshi Regular
  * (r) for the rest, Bebas Neue for big numbers. Icons fall back to Montserrat.
@@ -27,6 +29,8 @@ LV_FONT_DECLARE(gb_b32);
 LV_FONT_DECLARE(gb_mark);
 LV_FONT_DECLARE(gb_num48);
 LV_FONT_DECLARE(gb_num120);
+LV_FONT_DECLARE(gb_pad);      /* one glyph: a gamepad */
+#define SYM_PAD "\xEF\x84\x9B"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,6 +110,7 @@ static int theme_dark;
 #define EDGE_W   40      /* swipe-from-here strip */
 #define RAIL_SECS 30     /* auto-hide */
 #define HOME_SECS 30     /* idle on any other screen -> back to Today */
+#define GAME_SECS 120    /* ...but the games get longer */
 #define RIGHT_X  (PHOTO_W + GAP)
 #define RIGHT_W  (BODY_W - RIGHT_X)
 #define BTN_W    ((RIGHT_W - 22) / 2)
@@ -657,6 +662,8 @@ static int backlight_target(const struct tm *t)
                                 quiet_from * 60, quiet_to * 60);
     int raw = pct_to_raw(backlight_pct);
 
+    if (games_active()) return LV_MAX(raw, pct_to_raw(60));   /* a dark hallway is no reason to squint */
+
     if (bl_auto) {
         int i = bl_follow_room();
         /* An unreachable room tells us nothing about the room's light, so
@@ -829,10 +836,14 @@ static void month_progress(int y, int m, int *given, int *due)
 
 static lv_obj_t *ui_backlight_slider;
 
-static lv_obj_t *screens[5];
+#define N_SCREENS 6
+static lv_obj_t *screens[N_SCREENS];
 static int  cur_screen;
 static int  cal_y, cal_m;                                /* month the calendar shows */
-static lv_obj_t *rail_items[5], *rail_pill;
+static lv_obj_t *rail_items[N_SCREENS], *rail_pill;
+static lv_obj_t *game_card[N_GAMES], *pad_dot[PADS], *lbl_pad[PADS], *lbl_pair;
+static int       game_pick;
+static time_t    pair_until;
 #define RAIL_ITEM_Y(i) (20 + (i) * 80)
 
 /* A day in the week strip or the month grid: the number, and up to two
@@ -865,7 +876,7 @@ static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms
 static time_t    toast_until;
 static int       blink_on;
 
-static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, int radius)
+lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, int radius)
 {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_set_pos(o, x, y);
@@ -879,8 +890,8 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, 
     return o;
 }
 
-static lv_obj_t *text(lv_obj_t *parent, int x, int y, const char *s,
-                      const lv_font_t *font, uint32_t color)
+lv_obj_t *text(lv_obj_t *parent, int x, int y, const char *s,
+               const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_label_set_text(l, s);
@@ -1090,6 +1101,7 @@ static void splash_tick(lv_timer_t *t)
 
 static void refresh(void);
 static void refresh_clean(void);
+static void refresh_games(void);
 
 /* --- events --------------------------------------------------------- */
 
@@ -1137,10 +1149,11 @@ static void edge_click_cb(lv_event_t *e)
 static void show_screen(int i)
 {
     if (away) i = 2;                 /* away mode: the lights are the only screen */
+    if (i != 5) games_stop();
     cur_screen = i;
     if (vac_sheet) lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
     if (pop_event) lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < N_SCREENS; k++) {
         if (k == i) lv_obj_clear_flag(screens[k], LV_OBJ_FLAG_HIDDEN);
         else        lv_obj_add_flag(screens[k], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_text_color(lv_obj_get_child(rail_items[k], 0),
@@ -1420,8 +1433,8 @@ static void refresh_status_icons(void)
 
 static void build_rail(lv_obj_t *parent)
 {
-    static const char *icons[5] = { LV_SYMBOL_HOME, LV_SYMBOL_LIST, LV_SYMBOL_CHARGE,
-                                    LV_SYMBOL_REFRESH, LV_SYMBOL_SETTINGS };
+    static const char *icons[N_SCREENS] = { LV_SYMBOL_HOME, LV_SYMBOL_LIST, LV_SYMBOL_CHARGE,
+                                            LV_SYMBOL_REFRESH, LV_SYMBOL_SETTINGS, SYM_PAD };
     (void)parent;
 
     /* Tap strip down the left edge that summons the rail. */
@@ -1455,7 +1468,7 @@ static void build_rail(lv_obj_t *parent)
     lv_obj_clear_flag(rail_pill, LV_OBJ_FLAG_CLICKABLE);
     mark(rail, (RAIL_W - 48) / 2, SCR_H - 60, 48);
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < N_SCREENS; i++) {
         lv_obj_t *it = box(rail, 14, RAIL_ITEM_Y(i), 64, 64, C_ACC_BG, 20);
         lv_obj_set_style_bg_opa(it, LV_OPA_0, 0);
         lv_obj_add_flag(it, LV_OBJ_FLAG_CLICKABLE);
@@ -1463,7 +1476,7 @@ static void build_rail(lv_obj_t *parent)
         lv_obj_add_event_cb(it, rail_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *l = lv_label_create(it);
         lv_label_set_text(l, icons[i]);
-        lv_obj_set_style_text_font(l, &gb_b32, 0);
+        lv_obj_set_style_text_font(l, i == 5 ? &gb_pad : &gb_b32, 0);
         lv_obj_center(l);
         rail_items[i] = it;
     }
@@ -2364,8 +2377,8 @@ static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", "Returning");
 #define VAC_GRID_Y  (VAC_BAR_H + CARD_GAP)
 #define VAC_GRID_H  (BODY_H - VAC_GRID_Y - VAC_BTN_H - CARD_GAP)
 
-static lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
-                            const char *txt, lv_event_cb_t cb, int i, lv_obj_t **lbl)
+lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
+                     const char *txt, lv_event_cb_t cb, int i, lv_obj_t **lbl)
 {
     lv_obj_t *b = flat_btn(s);
     lv_obj_set_size(b, w, h);
@@ -2463,6 +2476,113 @@ static void refresh_clean(void)
         if (live) lv_obj_clear_state(all[i], LV_STATE_DISABLED);
         else      lv_obj_add_state(all[i], LV_STATE_DISABLED);
     }
+}
+
+/* --- games: the menu; games.c has the games themselves --------------- */
+
+static void game_pick_show(int i)
+{
+    game_pick = i;
+    for (int k = 0; k < N_GAMES; k++)
+        lv_obj_set_style_border_color(game_card[k], lv_color_hex(k == i ? C_ACC_FILL : C_SURF1), 0);
+}
+static void game_go(int i)
+{
+    game_pick_show(i);
+    if (pads_connected(0) || pads_connected(1)) games_start(lv_scr_act(), i);
+    else toast("Turn on a controller first: press its Home button");
+}
+static void game_cb(lv_event_t *e) { game_go((int)(intptr_t)lv_event_get_user_data(e)); }
+
+static void pair_cb(lv_event_t *e)
+{
+    (void)e;
+    if (time(NULL) < pair_until) return;
+    if (system("scripts/pair-pads.sh 60 &")) { toast("Could not start pairing"); return; }
+    pair_until = time(NULL) + 60;
+    toast("Hold the pair button on each controller for 3 seconds");
+    refresh_games();
+}
+
+static void build_games(lv_obj_t *s)
+{
+    lv_obj_t *bar = box(s, 0, 0, BODY_W, 96, C_SURF1, 28);
+    lv_obj_align(text(bar, 0, 0, "Games", &gb_b32, C_TEXT), LV_ALIGN_LEFT_MID, 32, 0);
+    static const uint32_t pc[PADS] = { C_P1, C_P2 };
+    for (int p = 0; p < PADS; p++) {
+        pad_dot[p] = dot(bar, 18, pc[p]);
+        lv_obj_align(pad_dot[p], LV_ALIGN_LEFT_MID, 330 + p * 270, 0);
+        lbl_pad[p] = text(bar, 0, 0, "", &gb_r24, C_TEXT);
+        lv_obj_align(lbl_pad[p], LV_ALIGN_LEFT_MID, 360 + p * 270, 0);
+    }
+    lv_obj_align(vac_button(bar, 0, 0, 290, 72, C_BORDER_ST, "", pair_cb, 0, &lbl_pair),
+                 LV_ALIGN_RIGHT_MID, -12, 0);
+
+    static const struct { const char *name, *how; } G[N_GAMES] = {
+        { "Snake",  "Most apples in 2 minutes wins. Crashing costs you two." },
+        { "Tetris", "Any button turns, shoulder buttons drop." },
+        { "Pong",   "Up and down. First to 7. Alone, you play the Pi." },
+    };
+    /* A still from each game: which card, x, y, w, h, colour, radius. */
+    static const struct { int g, x, y, w, h; uint32_t col; int r; } ART[] = {
+        { 0,  60, 130, 34, 34, C_P1, 8 }, { 0,  96, 130, 34, 34, C_P1, 8 }, { 0, 132, 130, 34, 34, C_P1, 8 },
+        { 0, 132,  94, 34, 34, C_P1, 8 }, { 0, 132,  58, 34, 34, C_P1, 12 }, { 0, 190, 62, 26, 26, 0x04DE71, 13 },
+        { 0, 276, 202, 34, 34, C_P2, 8 }, { 0, 240, 202, 34, 34, C_P2, 8 }, { 0, 204, 202, 34, 34, C_P2, 12 },
+        { 1, 134,  40, 40, 40, 0xB46BFF, 5 }, { 1, 92, 82, 40, 40, 0xB46BFF, 5 },
+        { 1, 134,  82, 40, 40, 0xB46BFF, 5 }, { 1, 176, 82, 40, 40, 0xB46BFF, 5 },
+        { 1,  50, 208, 40, 40, C_P2, 5 }, { 1, 92, 208, 40, 40, C_P2, 5 }, { 1, 134, 208, 40, 40, C_P2, 5 },
+        { 1, 176, 208, 40, 40, C_P2, 5 }, { 1, 260, 208, 40, 40, 0xFFD200, 5 }, { 1, 218, 208, 40, 40, 0xFFD200, 5 },
+        { 1, 260, 166, 40, 40, 0xFFD200, 5 }, { 1, 218, 166, 40, 40, 0xFFD200, 5 },
+        { 2,  28,  60, 18, 110, C_P1, 9 }, { 2, 306, 120, 18, 110, C_P2, 9 },
+        { 2, 200, 130, 28, 28, 0xFFFFFF, 14 }, { 2, 174, 24, 4, 240, 0x4A4C4A, 0 },
+    };
+    int w = (BODY_W - 2 * CARD_GAP) / 3, y = 96 + CARD_GAP;
+    lv_obj_t *art[N_GAMES];
+    for (int i = 0; i < N_GAMES; i++) {
+        lv_obj_t *c = game_card[i] = box(s, i * (w + CARD_GAP), y, w, BODY_H - y, C_SURF1, 28);
+        lv_obj_set_style_border_width(c, 6, 0);
+        lv_obj_add_event_cb(c, game_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        art[i] = box(c, 18, 18, w - 48, 290, 0x000000, 20);
+        lv_obj_clear_flag(art[i], LV_OBJ_FLAG_CLICKABLE);
+        text(c, 26, 336, G[i].name, &gb_b32, C_TEXT);
+        lv_obj_t *l = text(c, 26, 388, G[i].how, &gb_r24, C_TEXT2);
+        lv_obj_set_width(l, w - 64);
+    }
+    for (unsigned k = 0; k < sizeof ART / sizeof ART[0]; k++)
+        lv_obj_clear_flag(box(art[ART[k].g], ART[k].x, ART[k].y, ART[k].w, ART[k].h, ART[k].col, ART[k].r),
+                          LV_OBJ_FLAG_CLICKABLE);
+    game_pick_show(game_pick);
+    refresh_games();
+}
+
+static void refresh_games(void)
+{
+    for (int p = 0; p < PADS; p++) {
+        int on = pads_connected(p);
+        lv_obj_set_style_bg_opa(pad_dot[p], on ? LV_OPA_COVER : LV_OPA_30, 0);
+        lv_obj_set_style_text_color(lbl_pad[p], lv_color_hex(on ? C_TEXT : C_MUTED), 0);
+        lv_label_set_text_fmt(lbl_pad[p], on ? "Player %d ready" : "Controller %d off", p + 1);
+    }
+    lv_label_set_text(lbl_pair, time(NULL) < pair_until ? "Searching..." : "Pair controllers");
+}
+
+/* Every pass: the menu from a controller, and from any other screen A or
+ * Start opens it. */
+static void pads_menu(void)
+{
+    pads_poll();
+    if (pads_held(0) | pads_held(1)) lv_disp_trig_activity(NULL);
+    if (games_active()) return;
+    unsigned t = pads_taps(0) | pads_taps(1);
+    if (!t || away) return;
+    if (cur_screen != 5) {
+        if (t & (P_A | P_START)) { ui_promo(0); show_screen(5); }
+        return;
+    }
+    if (t & P_LEFT)  game_pick_show((game_pick + N_GAMES - 1) % N_GAMES);
+    if (t & P_RIGHT) game_pick_show((game_pick + 1) % N_GAMES);
+    if (t & (P_A | P_START)) game_go(game_pick);
+    else if (t & P_MENU) show_screen(0);
 }
 
 /* Colours are set as widgets are built, so a new theme means building them
@@ -2860,6 +2980,7 @@ static void refresh(void)
     refresh_lights();
     vac_load();
     refresh_clean();
+    refresh_games();
     refresh_settings(&t);
 }
 
@@ -2888,10 +3009,10 @@ void ui_init(void)
     cal_y = t.tm_year + 1900;
     cal_m = t.tm_mon + 1;
 
-    /* CAT_SCREEN=0..4 picks the screen to open on. Same spirit as
+    /* CAT_SCREEN=0..5 picks the screen to open on. Same spirit as
      * TOUCH_DEBUG in main.c: a way to look at a screen without a finger. */
     const char *sc = getenv("CAT_SCREEN");
-    ui_build(sc ? atoi(sc) % 5 : 0);
+    ui_build(sc ? atoi(sc) % N_SCREENS : 0);
     if (!sc) splash_tick(lv_timer_create(splash_tick, 33, NULL));
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */
@@ -2913,6 +3034,7 @@ void ui_init(void)
 
 static void ui_build(int screen)
 {
+    games_stop();
     lv_obj_clean(lv_scr_act());
     lv_obj_clean(lv_layer_top());
     away = 0;                            /* away_apply() below decides again */
@@ -2932,7 +3054,7 @@ static void ui_build(int screen)
 
     build_rail(scr);
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < N_SCREENS; i++) {
         screens[i] = box(scr, BODY_X, PAD, BODY_W, BODY_H, C_BG, 0);
         lv_obj_set_style_bg_opa(screens[i], LV_OPA_0, 0);
     }
@@ -2943,6 +3065,7 @@ static void ui_build(int screen)
     build_lights(screens[2]);
     build_clean(screens[3]);
     build_settings(screens[4]);
+    build_games(screens[5]);
 
     /* A solid pill, so it reads over whichever card it lands on. */
     lbl_toast = text(lv_layer_top(), 0, 0, "", &gb_b24, C_BG);
@@ -2970,6 +3093,17 @@ void ui_tick(void)
     static int last_yday = -1, last_min = -1;
 
     backlight_ramp();                        /* every pass: this is the fade */
+    pads_menu();
+    games_tick();
+
+    /* The rail's edge strip lies over everything, so a game puts it away. */
+    static int playing;
+    if (playing != games_active()) {
+        playing = games_active();
+        rail_hide();
+        if (playing || away) lv_obj_add_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
+        else                 lv_obj_clear_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
+    }
 
     time_t now = time(NULL);
     if (now == last_sec) return;             /* the loop runs at ~200Hz; this needs 1Hz */
@@ -3017,6 +3151,13 @@ void ui_tick(void)
         last_min = t.tm_min;
         if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
         if (cur_screen == 4) refresh_settings(&t);
+        /* A long evening of games must not hide a due dose. */
+        long today = sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+        if (games_active() && dose_overdue(&t, (med_mask >> t.tm_wday) & 1, evt_on_day(today, 'm'))) {
+            char m[96];
+            snprintf(m, sizeof m, "%s's medicine is due", cat_name);
+            toast(m);
+        }
     }
 
     /* Lights change from wall switches and phones too, so while that screen
@@ -3024,13 +3165,15 @@ void ui_tick(void)
      * for the minute tick the rest of the UI runs on. */
     if (cur_screen == 2) { hue_load(); refresh_lights(); }
     if (cur_screen == 3) { vac_load(); refresh_clean(); }
+    if (cur_screen == 5 && !games_active()) refresh_games();
 
     /* Every screen but Today is one you opened to do a single thing. Go
      * back once the finger stops, so whoever next walks past the panel
      * finds the dose status on it rather than whatever was left open.
      * LVGL already tracks this: any press or release resets the clock, so
      * a long slider drag counts as activity throughout. */
-    if (!away && cur_screen != 0 && lv_disp_get_inactive_time(NULL) > HOME_SECS * 1000)
+    if (!away && cur_screen != 0 && lv_disp_get_inactive_time(NULL) >
+        (cur_screen == 5 ? GAME_SECS : HOME_SECS) * 1000)
         show_screen(0);
 
     if (rail_shown_at && now - rail_shown_at >= RAIL_SECS) rail_hide();

@@ -13,4 +13,5 @@ gen gb_b32 32 Satoshi-Variable.ttf $T lv_font_montserrat_32
 gen gb_mark 56 Satoshi-Variable.ttf 0x20,0x61-0x7A
 gen gb_num48 48 BebasNeue-Regular.ttf 0x20-0x5A,0x61-0x7A,0xB0
 gen gb_num120 120 BebasNeue-Regular.ttf 0x30-0x3A
+AS=../lvgl/scripts/built_in_font gen gb_pad 34 FontAwesome5-Solid+Brands+Regular.woff 0xF11B
 sed -i.bak -E "s,--font /[^ ]*/,--font ,g" gb_*.c && rm gb_*.c.bak   # no home paths in the repo

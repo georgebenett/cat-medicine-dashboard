@@ -15,6 +15,12 @@ int  ui_backlight_raw_max(void);
 /* The level to fade up to after ui_init, in raw units. */
 int  ui_backlight_raw(void);
 
+/* Building blocks shared with games.c. */
+lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, int radius);
+lv_obj_t *text(lv_obj_t *parent, int x, int y, const char *s, const lv_font_t *font, uint32_t color);
+lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
+                     const char *txt, lv_event_cb_t cb, int i, lv_obj_t **lbl);
+
 void ui_init(void);
 void ui_tick(void);
 /* main.c: 1 starts the promo video over the UI, 0 stops it. 0 = done. */

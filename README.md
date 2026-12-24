@@ -49,6 +49,8 @@ The look is GB Engineering's: **Light** follows the website's config tool,
   instead of accepting taps that do nothing.
   A button along the bottom arms the **daylight automation** (below) and
   says what it is actually doing, not just whether it is switched on.
+- **Games** - Snake, Tetris and Pong for one or two Bluetooth controllers.
+  See [Games](#games).
 - **Settings** - backlight, night dim, which weekdays are medicine days,
   auto brightness, a reminder toggle, and buttons to export or reset the
   log.
@@ -289,6 +291,24 @@ phone photo is ~4000x3000, which is 48MB.
 `pill.png` (the dose button icon) and `wx_*.png` (weather) load the same
 way - LVGL's built-in symbol font has no pill or cloud glyph.
 
+## Games
+
+![Games](docs/games.png)
+
+Made for two 8BitDo Lite 2 controllers, but any gamepad the kernel knows
+works. To pair: *Games > Pair controllers*, then set the switch on the pad to
+D and hold its pair button for 3 seconds. After that, pressing Home on the pad
+reconnects it. `scripts/pair-pads.sh` does the same from a shell.
+
+A or Start opens the games from any screen, Start pauses, Select leaves.
+A due dose still shows during a game, once a minute.
+
+- `src/pads.c` reads the controllers through evdev. The first to connect is
+  player 1.
+- `src/games.c` holds the games. Each step redraws only the cells that
+  changed; a full redraw every step would be far too slow here.
+- `src/tetris_engine.c` is the Dual Pro remote's, unchanged.
+
 ## How it works
 
 Everything that touches the network is a **systemd timer that writes a
@@ -468,7 +488,7 @@ Things that cost real debugging time, kept here so they cost it once:
 
 ```
 main.c  Makefile  lv_conf.h      framebuffer + LVGL setup, build
-src/       ui.c, the header-only date/touch logic, promo player, boot animation, fonts
+src/       ui.c, the header-only date/touch logic, promo player, games, boot animation, fonts
 icons/     button and weather PNGs, loaded at runtime (not compiled in)
 scripts/   the timers' work: weather, transit, hue, backup, wifi, deploy
 systemd/   one unit per script; deploy.sh installs and verifies them
@@ -502,7 +522,7 @@ Debug knobs, no rebuild needed:
 
 | Variable | Effect |
 |---|---|
-| `CAT_SCREEN=0\|1\|2\|3` | open on Today / Calendar / Lights / Settings (returns home after 30s idle) |
+| `CAT_SCREEN=0`..`5` | open on Today / Calendar / Lights / Vacuum / Settings / Games (returns home after 30s idle) |
 | `CAT_POPUP=1` | open the Log event sheet |
 | `CAT_TOAST="text"` | pin a toast up |
 | `TOUCH_DEBUG=1` | touch coordinates to stderr |
@@ -522,6 +542,8 @@ ssh pi 'head -c 1843200 /dev/fb0' > fb.raw    # 720*1280*2 bytes, RGB565
 MIT. The photos of Kim are not included. Exceptions:
 
 - `src/splash_wave.*` comes from gb_remote_dual_pro, PolyForm Noncommercial 1.0.0.
+- `src/tetris_engine.*` comes from there too, same licence.
+- `src/gb_pad.c` is one glyph from Font Awesome Free, SIL OFL 1.1.
 - `src/gb_r*.c`, `src/gb_b*.c` and `src/gb_mark.c` are rendered from Satoshi
   (Indian Type Foundry), ITF Free Font License.
 - `src/gb_num*.c` are rendered from Bebas Neue (Dharma Type), SIL OFL 1.1.
