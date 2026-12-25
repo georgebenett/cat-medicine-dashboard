@@ -104,7 +104,8 @@ static void hit(pong_t *g, pball_t *b, int p)
     if (++g->rally > g->best_rally) g->best_rally = g->rally;
     float v = 0.55f + 0.04f * g->rally;
     if (v > 1.25f) v = 1.25f;
-    if (smash) v *= smash == 2 ? 2 : 1.5f;
+    if (smash == 1) v *= 1.5f;
+    if (smash == 2) v = clamp(v * 4, 3, 4.5f);          /* across the court in about a third of a second */
     if (smash == 2) d->charge = 0;
     else if (d->charge < PONG_FULL) {
         d->charge += smash && slide ? 35 : smash ? 25 : slide ? 18 : 10;
@@ -213,7 +214,10 @@ int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], int dt)
     int balls = 0, served_to = 0;
     for (int i = 0; i < PONG_BALLS; i++) {
         if (!g->b[i].on) continue;
-        if (ball_step(g, &g->b[i], g->slow ? dt * 0.5f : dt)) return 1;
+        /* A super smash goes 75 px a frame: in one step it would pass the end of a paddle that had it. */
+        int n = g->b[i].smash == 2 ? 6 : 1;
+        for (int k = 0; k < n && g->b[i].on && g->stop_ms <= 0; k++)
+            if (ball_step(g, &g->b[i], (g->slow ? dt * 0.5f : dt) / n)) return 1;
         balls += g->b[i].on;
         if (!g->b[i].on) served_to = g->b[i].vx > 0;
     }

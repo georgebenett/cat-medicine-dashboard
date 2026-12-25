@@ -8,7 +8,7 @@
 #define PONG_ORB_R  34
 #define PONG_BALLS  3
 #define PONG_SWING  170           /* A swings for this long; meet the ball in it to smash */
-#define PONG_SUPER  350           /* the same for L2 + R2, once charged: twice the speed */
+#define PONG_SUPER  350           /* the same for L2 + R2, once charged: four times the speed */
 #define PONG_FULL   100           /* charge */
 #define P_BOTH      (P_SL | P_SR)
 

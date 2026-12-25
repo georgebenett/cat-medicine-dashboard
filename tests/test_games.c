@@ -69,7 +69,18 @@ int main(void)
         float v = hypotf(g.b[0].vx, g.b[0].vy);
         if (!i) plain = v;
         if (!full) assert(g.p[0].charge == C[i].gain);
-        else assert(g.p[0].charge == (i == 6 ? 0 : PONG_FULL) && fabsf(v - plain * (i == 6 ? 2 : 1)) < 0.01f);
+        else assert(g.p[0].charge == (i == 6 ? 0 : PONG_FULL) && fabsf(v - (i == 6 ? 3 : plain)) < 0.01f);     /* 3: the least a super does */
+    }
+    /* At full speed and a steep angle, it still meets a paddle that is in its way. */
+    for (int x = 0; x < 80; x++) {
+        unsigned none[2] = { 0, 0 };
+        pong_init(&g, 0, 1);
+        g.serve_ms = 0;
+        g.b[0] = (pball_t){ .x = PONG_W - 300 - x, .vx = 2.97f, .vy = 3.38f, .on = 1, .last = 0, .smash = 2 };
+        float face = PONG_W - PONG_FACE - PONG_R;
+        g.b[0].y = g.p[1].y + g.p[1].h - 10 - (face - g.b[0].x) / 2.97f * 3.38f;       /* 10 px inside the far end */
+        for (int k = 0; k < 20 && g.b[0].last == 0 && g.b[0].on; k++) pong_step(&g, none, none, 17);
+        assert(g.b[0].last == 1);
     }
 
     score_t all[8], top[3];

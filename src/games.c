@@ -571,10 +571,13 @@ static int pong_play(int dt)
     if ((trail_ms += dt) >= 16) {
         trail_ms = 0;
         for (int i = 0; i < PONG_BALLS; i++) {
-            memmove(&trail[i][1], &trail[i][0], sizeof trail[i] - sizeof trail[i][0]);
-            int show = pg.b[i].on && pg.serve_ms <= 0;
-            trail[i][0].x = show ? (int)pg.b[i].x : -999;
-            trail[i][0].y = (int)pg.b[i].y;
+            int show = pg.b[i].on && pg.serve_ms <= 0, x = (int)pg.b[i].x, y = (int)pg.b[i].y;
+            /* A super smash outruns its trail: put one halfway too, or it is loose dots. */
+            for (int half = show && pg.b[i].smash == 2 && trail[i][0].x != -999; half >= 0; half--) {
+                memmove(&trail[i][1], &trail[i][0], sizeof trail[i] - sizeof trail[i][0]);
+                trail[i][0].x = !show ? -999 : half ? (x + trail[i][1].x) / 2 : x;
+                trail[i][0].y = half ? (y + trail[i][1].y) / 2 : y;
+            }
         }
     }
     for (int i = 0; i < SPARKS; i++) {
@@ -943,7 +946,7 @@ static void rules_draw(lv_draw_ctx_t *dc)
             { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Move", "With the arrows or the stick" },
               { "A", "Smash", "Press A just as the ball arrives" },
               { LV_SYMBOL_REFRESH, "Slide", "Move as you hit: curves, charges more" },
-              { "L2 R2", "Super smash", "Both, when charged: double speed" } },
+              { "L2 R2", "Super smash", "Both, when charged: 4x the speed" } },
             { { NULL, "Three balls", "Two extra balls join in" },
               { NULL, "Big paddle", "Yours grows for 9 seconds" },
               { NULL, "Shield", "Stops one goal for you" },

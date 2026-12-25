@@ -310,8 +310,8 @@ card (or Up on a controller) shows its rules; they never open by themselves.
 last. Press A as the ball arrives to *smash* it, move as you hit to
 curve it. Every return charges the paddle (its white core grows): a plain one
 10%, a slide 18, a smash 25, both 35. Charged, L2 + R2 together as the ball
-arrives is a *super smash* at twice the speed. Send the ball through an orb for three balls, a big paddle, a
-shield, or to slow the other player down. Alone, you play the Pi, which tries
+arrives is a *super smash* at four times the speed. Send the ball through an
+orb for three balls, a big paddle, a shield, or to slow the other player down. Alone, you play the Pi, which tries
 harder as it falls behind.
 
 ![Pong](docs/pong.png)
