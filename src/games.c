@@ -335,6 +335,7 @@ static void tetris_draw(lv_draw_ctx_t *dc)
 #define GX(c)   (32 + (c) * 64)
 #define GY(r)   (40 + (r) * 64)
 #define GLEVELS 6
+#define C_DOT   0x3C3C3C
 #define RINGS   5
 #define RING_R  104                  /* centre circle */
 static const uint32_t ORB_COL[N_ORBS] = { C_WHITE, 0x04DE71, 0xFFD200, 0x9FE8FF };
@@ -354,6 +355,10 @@ static void circle_dirty(int x, int y, int r) { dirty(x - r - 1, y - r - 1, 2 * 
 static uint32_t fade(uint32_t c, int k, int of)
 {
     return (c >> 16 & 255) * k / of << 16 | (c >> 8 & 255) * k / of << 8 | (c & 255) * k / of;
+}
+static uint32_t tint(uint32_t a, uint32_t b, int k, int of)         /* a, k/of of the way to b */
+{
+    return fade(a, of - k, of) + fade(b, k, of);
 }
 static void ripple(float x, float y, float far, uint32_t col)
 {
@@ -375,7 +380,7 @@ static void dots_step(int dt)
             const pball_t *b = &pg.b[i];
             float dx = b->x - GX(c), dy = b->y - GY(r), d2 = dx * dx + dy * dy;
             if (!b->on || d2 > 105 * 105) continue;
-            float v = 0.9f * (1 - d2 / (105 * 105));
+            float v = 0.4f * (1 - d2 / (105 * 105));        /* a hint: the ball is what to watch */
             if (v > h) { h = v; dots[r][c].col = b->smash ? GOLD : b->last < 0 ? C_WHITE : P_COL[b->last]; }
         }
         for (int i = 0; i < RINGS; i++) {
@@ -633,8 +638,8 @@ static void court_draw(lv_draw_ctx_t *dc)
     int c0 = LV_MAX((clip->x1 - 40) / 64, 0), c1 = LV_MIN((clip->x2 + 32) / 64, GC - 1);
     int r0 = LV_MAX((clip->y1 - 48) / 64, 0), r1 = LV_MIN((clip->y2 + 24) / 64, GR - 1);
     for (int r = r0; r <= r1; r++) for (int c = c0; c <= c1; c++) {
-        int l = dots[r][c].lvl, w = 2 + l;
-        rect(dc, GX(c) - w, GY(r) - w, 2 * w, 2 * w, l ? fade(dots[r][c].col, l + 1, GLEVELS + 2) : 0x505050, 0);
+        int l = dots[r][c].lvl, w = 2 + l / 3;
+        rect(dc, GX(c) - w, GY(r) - w, 2 * w, 2 * w, tint(C_DOT, dots[r][c].col, l, GLEVELS * 2), 0);
     }
     for (int y = 12; y < 620; y += 48)
         if (y + 24 <= 360 - RING_R || y >= 360 + RING_R) rect(dc, 636, y, 8, 24, mid_col, 0);
