@@ -327,6 +327,48 @@ def touches_auto_room(rs, line, a):
     return 0 <= idx < len(rs) and rs[idx]['name'].lower() == a['room'].lower()
 
 
+# A room set by hand is yours until the window next opens. On disk, because a
+# deploy restarts this daemon: kept only in memory, every deploy forgot it and
+# faded the hallway back to the curve two seconds later.
+MANUAL = 'hue_manual.txt'
+
+
+def manual_load():
+    try:
+        with open(MANUAL) as f:
+            return datetime.fromisoformat(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def manual_set(state, a):
+    n = datetime.now()
+    nxt = n.replace(hour=a['from'] // 60, minute=a['from'] % 60, second=0, microsecond=0)
+    if nxt <= n:
+        nxt += timedelta(days=1)
+    state['resume'] = nxt
+    try:
+        with open(MANUAL + '.tmp', 'w') as f:
+            f.write(nxt.isoformat() + "\n")
+        os.replace(MANUAL + '.tmp', MANUAL)
+    except OSError as e:
+        print("could not save the manual override: %s" % e, file=sys.stderr, flush=True)
+    return nxt
+
+
+def manual_clear(state):
+    state['resume'] = None
+    try:
+        os.remove(MANUAL)
+    except OSError:
+        pass
+
+
+def auto_state_new(a):
+    return {'inside': False, 'resume': manual_load(), 'was_on': bool(a['on']),
+            'applied': None, 'applied_at': 0.0}
+
+
 def auto_run(rs, a, state):
     """Steer the configured room. Returns True if it sent anything."""
     AUTO_STATUS['on'] = 1 if a['on'] else 0
@@ -362,11 +404,7 @@ def auto_run(rs, a, state):
         # so only an on/off flip or a move bigger than our own write
         # threshold counts as somebody else's doing.
         if now_on != was[0] or (now_on and abs(now_bri - was[1]) > 5):
-            nxt = datetime.now().replace(hour=a['from'] // 60, minute=a['from'] % 60,
-                                         second=0, microsecond=0)
-            if nxt <= datetime.now():
-                nxt += timedelta(days=1)
-            state['resume'] = nxt
+            nxt = manual_set(state, a)
             state['applied'] = None
             AUTO_STATUS['why'] = 'manual'
             print("auto: %s changed elsewhere (%s %d%%, expected %s %d%%) - "
@@ -416,6 +454,33 @@ def auto_run(rs, a, state):
     state['applied_at'] = time.monotonic()
     print("auto: %s -> %d%% %dK" % (rs[idx]['name'], bri, 1000000 // mirek), flush=True)
     return True
+
+
+def selftest_restart(a):
+    """A light set by hand stays put when the daemon restarts. No bridge."""
+    global api, MANUAL
+    sent, real = [], (api, MANUAL)
+    api = lambda *args: sent.append(args)
+    MANUAL = 'hue_manual.selftest'
+    a = dict(a, **{'from': 0, 'to': 24 * 60, 'skip': 0, 'room': 'Hallway'})   # always in the window
+    room = lambda: [{'gid': 'x', 'name': 'Hallway', 'reachable': 1, 'mirek': 222,
+                     'lo': 153, 'hi': 454, 'on': 1, 'bri': 1}]
+    try:
+        st = auto_state_new(a)
+        manual_set(st, a)
+        st = auto_state_new(a)                       # the restart
+        assert not auto_run(room(), a, st) and not sent and AUTO_STATUS['why'] == 'manual'
+        manual_clear(st)                             # the button on the panel
+        assert auto_run(room(), a, auto_state_new(a)) and len(sent) == 1
+        with open(MANUAL, 'w') as f:                 # yesterday's, or half a file
+            f.write((datetime.now() - timedelta(minutes=1)).isoformat())
+        assert auto_run(room(), a, auto_state_new(a)) and len(sent) == 2
+        with open(MANUAL, 'w') as f:
+            f.write('2026-')
+        assert manual_load() is None
+    finally:
+        manual_clear({})
+        api, MANUAL = real
 
 
 def selftest():
@@ -492,6 +557,7 @@ def selftest():
     assert auto_target(17 * 60, win_r, win_s, a)[1] > \
            auto_target(17 * 60, eq_r, eq_s, a)[1]
 
+    selftest_restart(a)
     print("selftest ok")
     return 0
 
@@ -523,8 +589,10 @@ def main():
 
     rs, last_poll, last_struct, last_auto, last_cfg = [], 0.0, 0.0, 0.0, 0.0
     a = auto_cfg()
-    auto_state = {'inside': False, 'resume': None, 'was_on': bool(a['on']),
-                  'applied': None, 'applied_at': 0.0}
+    auto_state = auto_state_new(a)
+    if auto_state['resume'] and auto_state['resume'] > datetime.now():
+        print("auto: still set by hand, resuming %s"
+              % auto_state['resume'].strftime('%H:%M %d %b'), flush=True)
     while True:
         now = time.monotonic()
 
@@ -566,12 +634,7 @@ def main():
                 # the automation talks to the bridge directly. So a command
                 # is the signal to back off until the window next opens.
                 if a['on'] and any(touches_auto_room(rs, c, a) for c in cmds):
-                    n = datetime.now()
-                    nxt = n.replace(hour=a['from'] // 60, minute=a['from'] % 60,
-                                    second=0, microsecond=0)
-                    if nxt <= n:
-                        nxt += timedelta(days=1)
-                    auto_state['resume'] = nxt
+                    nxt = manual_set(auto_state, a)
                     print("auto: manual override, resuming %s" % nxt.strftime('%H:%M %d %b'),
                           flush=True)
 
@@ -588,7 +651,7 @@ def main():
                 # override - otherwise the button looks dead until tomorrow.
                 if auto_state['resume']:
                     print("auto: re-armed, dropping the manual override", flush=True)
-                auto_state['resume'] = None
+                manual_clear(auto_state)
                 auto_state['applied'] = None   # no stale expectation to diverge from
                 last_auto = 0.0          # act now, not at the next minute
             auto_state['was_on'] = bool(a['on'])
