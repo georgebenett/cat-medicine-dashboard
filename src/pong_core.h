@@ -28,6 +28,7 @@ typedef struct {
     int      orb, orb_ms;         /* kind, or -1; ms until it goes or the next comes */
     float    ox, oy;
     int      serve_ms, stop_ms, rally, best_rally, cpu, slow;
+    float pace;                   /* of the balls: glides between 1 and slow */
     unsigned seed;
     int      n_ev;
     struct { int type, p; float x, y; } ev[16];       /* what happened in the last step */

@@ -51,6 +51,7 @@ void pong_init(pong_t *g, int cpu, unsigned seed)
     g->seed = seed;
     g->orb = -1;
     g->orb_ms = 5000;
+    g->pace = 1;
     for (int p = 0; p < 2; p++) {
         g->p[p].h = 150;
         g->p[p].y = (PONG_H - 150) / 2;
@@ -69,6 +70,7 @@ static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed, in
     *held = *taps = 0;
     if (!t) return;
     float off = t->y - (g->p[1].y + g->p[1].h / 2);
+    *speed = clamp((fabsf(off) - 24) * 0.02f, 0, *speed);         /* ease into place, not stop and go */
     if (off > 24) *held = P_DOWN;
     if (off < -24) *held = P_UP;
     if (PONG_W - PONG_FACE - t->x < t->vx * 90) {       /* chances per ms, whatever the frame rate */
@@ -85,14 +87,16 @@ static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float sp
     if (d->super > 0) d->super -= dt;
     if (d->ice > 0)   d->ice -= dt;
     if (d->big > 0)   d->big -= dt;
-    float want = d->big > 0 ? 240 : 150;
-    d->y += (d->h - want) / 2;
-    d->h = want;
+    float grow = clamp((d->big > 0 ? 240 : 150) - d->h, -0.45f * dt, 0.45f * dt);
+    d->y -= grow / 2;
+    d->h += grow;
     if ((taps & P_A) && d->cool <= 0) { d->swing = PONG_SWING; d->cool = 480; }
     /* Mistimed, it costs nothing: the charge goes when it hits. */
     if ((held & P_BOTH) == P_BOTH && (taps & P_BOTH) && d->charge >= PONG_FULL) d->super = PONG_SUPER;
     if (d->ice > 0) speed *= 0.4f;
-    d->v = held & P_UP ? -speed : held & P_DOWN ? speed : 0;
+    /* Up to speed, and to a stop, over about three frames: smooth, but not felt as lag. */
+    d->v += ((held & P_UP ? -speed : held & P_DOWN ? speed : 0) - d->v) * clamp(dt / 35, 0, 1);
+    if (fabsf(d->v) < 0.02f) d->v = 0;
     d->y = clamp(d->y + d->v * dt, 8, PONG_H - 8 - d->h);
 }
 
@@ -100,7 +104,7 @@ static void hit(pong_t *g, pball_t *b, int p)
 {
     ppad_t *d = &g->p[p];
     float at = clamp((b->y - d->y - d->h / 2) / (d->h / 2), -1, 1);
-    int smash = d->super > 0 ? 2 : d->swing > 0, saved = b->smash, slide = d->v != 0;
+    int smash = d->super > 0 ? 2 : d->swing > 0, saved = b->smash, slide = fabsf(d->v) > 0.1f;
     if (++g->rally > g->best_rally) g->best_rally = g->rally;
     float v = 0.55f + 0.04f * g->rally;
     if (v > 1.25f) v = 1.25f;
@@ -211,13 +215,15 @@ int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], float d
         if (g->b[i].on && (g->b[i].vx < 0) == mp && left > 0 && left < 260) g->slow = 1;
     }
 
+    g->pace += clamp((g->slow ? 0.5f : 1) - g->pace, -0.006f * dt, 0.006f * dt);
+
     int balls = 0, served_to = 0;
     for (int i = 0; i < PONG_BALLS; i++) {
         if (!g->b[i].on) continue;
         /* A super smash goes 75 px a frame: in one step it would pass the end of a paddle that had it. */
         int n = g->b[i].smash == 2 ? 6 : 1;
         for (int k = 0; k < n && g->b[i].on && g->stop_ms <= 0; k++)
-            if (ball_step(g, &g->b[i], (g->slow ? dt * 0.5f : dt) / n)) return 1;
+            if (ball_step(g, &g->b[i], dt * g->pace / n)) return 1;
         balls += g->b[i].on;
         if (!g->b[i].on) served_to = g->b[i].vx > 0;
     }

@@ -55,6 +55,28 @@ int main(void)
     assert(frame_ms(15) == frame_ms(16) && frame_ms(16) == frame_ms(17) && fabsf(frame_ms(17) - 16.667f) < 0.01f);
     assert(fabsf(frame_ms(33) - 33.333f) < 0.01f && frame_ms(5) == 5 && frame_ms(25) == 25 && frame_ms(40) == 40 && !frame_ms(0));
 
+    /* Nothing jumps: a paddle picks up speed and stops over a few frames, and grows into a big one. */
+    unsigned none_[2] = { 0, 0 }, down[2] = { P_DOWN, 0 };
+    pong_init(&g, 0, 1);
+    g.serve_ms = 9999;
+    float was = g.p[0].y, step = 0;
+    for (int k = 0; k < 24; k++) {
+        pong_step(&g, k < 12 ? down : none_, none_, 16.667f);
+        float now = g.p[0].y - was;
+        assert(fabsf(now - step) < 8 && now >= 0);
+        if (k == 11) assert(now > 14.9f);                    /* full speed is still full speed */
+        step = now; was = g.p[0].y;
+    }
+    assert(step == 0);
+    float mid = g.p[1].y + g.p[1].h / 2, len = g.p[1].h;
+    g.p[1].big = 9000;
+    for (int k = 0; k < 20; k++) {
+        pong_step(&g, none_, none_, 16.667f);
+        assert(g.p[1].h - len < 8 && fabsf(g.p[1].y + g.p[1].h / 2 - mid) < 0.1f);
+        len = g.p[1].h;
+    }
+    assert(len == 240);
+
     /* The super smash: what charges it, and that only both buttons fire it. */
     static const struct { unsigned held, taps; int gain; } C[] = {
         { 0, 0, 10 }, { P_DOWN, 0, 18 }, { 0, P_A, 25 }, { P_DOWN, P_A, 35 },
