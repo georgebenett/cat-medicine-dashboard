@@ -553,6 +553,7 @@ static int pong_play(float dt)
     float ox = pg.ox, oy = pg.oy;
     pong_moving_dirty();
 
+    for (int p = 0; p < 2; p++) pg.p[p].tilt = p < np ? pads_tilt(p) : 0;
     int over = pong_step(&pg, h, t, dt);
     pong_show_events();
     dots_step(dt);
@@ -949,7 +950,7 @@ static void rules_draw(lv_draw_ctx_t *dc)
             { { LV_SYMBOL_EYE_OPEN, "Shadow", "Shows where the piece will land" },
               { LV_SYMBOL_UP, "Attack", "Clear 2 rows at once to lift their floor" } } } },
         { "First to 7, and 2 ahead. Every hit is faster, and charges your paddle.", "Orbs: hit one with the ball to win it", {
-            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Move", "With the arrows or the stick" },
+            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Move", "Arrows or stick: tilt more, go faster" },
               { "A", "Smash", "Press A just as the ball arrives" },
               { LV_SYMBOL_REFRESH, "Slide", "Move as you hit: curves, charges more" },
               { "L2 R2", "Super smash", "Both, when charged: 4x the speed" } },

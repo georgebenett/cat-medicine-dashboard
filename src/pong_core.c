@@ -95,7 +95,8 @@ static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float sp
     if ((held & P_BOTH) == P_BOTH && (taps & P_BOTH) && d->charge >= PONG_FULL) d->super = PONG_SUPER;
     if (d->ice > 0) speed *= 0.4f;
     /* Up to speed, and to a stop, over about three frames: smooth, but not felt as lag. */
-    d->v += ((held & P_UP ? -speed : held & P_DOWN ? speed : 0) - d->v) * clamp(dt / 35, 0, 1);
+    float go = d->tilt ? d->tilt : held & P_UP ? -1 : held & P_DOWN ? 1 : 0;
+    d->v += (go * speed - d->v) * clamp(dt / 35, 0, 1);
     if (fabsf(d->v) < 0.02f) d->v = 0;
     d->y = clamp(d->y + d->v * dt, 8, PONG_H - 8 - d->h);
 }
@@ -104,7 +105,7 @@ static void hit(pong_t *g, pball_t *b, int p)
 {
     ppad_t *d = &g->p[p];
     float at = clamp((b->y - d->y - d->h / 2) / (d->h / 2), -1, 1);
-    int smash = d->super > 0 ? 2 : d->swing > 0, saved = b->smash, slide = fabsf(d->v) > 0.1f;
+    int smash = d->super > 0 ? 2 : d->swing > 0, saved = b->smash, slide = fabsf(d->v) > 0.3f;     /* a third of full speed */
     if (++g->rally > g->best_rally) g->best_rally = g->rally;
     float v = 0.55f + 0.04f * g->rally;
     if (v > 1.25f) v = 1.25f;

@@ -20,6 +20,7 @@ static struct {
     int fd, dev;                   /* dev = N of eventN; open while fd > 0 */
     int hat[2], stick[2];          /* -1, 0, 1 */
     struct input_absinfo abs[2];
+    float tilt;                    /* the stick up and down, -1..1 */
     unsigned btn, held, taps;
     int rumble;                    /* effect id, or -1: cannot */
 } pad[PADS];
@@ -51,7 +52,7 @@ static void look_for_pads(void)
             continue;
         }
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
-        printf("pad %d: %s \"%s\"\n", slot + 1, path, name);
+        printf("pad %d: %s \"%s\", stick %d..%d, at rest %d\n", slot + 1, path, name, ay.minimum, ay.maximum, ay.value);
         memset(&pad[slot], 0, sizeof pad[slot]);
         pad[slot].fd = fd;
         pad[slot].dev = i;
@@ -92,6 +93,7 @@ static void on_event(int p, const struct input_event *e)
             int lo = pad[p].abs[k].minimum, hi = pad[p].abs[k].maximum;
             int off = e->value - (lo + hi) / 2, dead = (hi - lo) / 4;
             pad[p].stick[k] = off > dead ? 1 : off < -dead ? -1 : 0;
+            if (k) pad[p].tilt = tilt_of(e->value, lo, hi);
         }
     }
     int x = pad[p].hat[0] ? pad[p].hat[0] : pad[p].stick[0];
@@ -144,5 +146,6 @@ void pads_rumble(int p, int strength, int ms)
 }
 int      pads_connected(int p) { return pad[p].fd > 0; }
 unsigned pads_held(int p)      { return pad[p].held; }
+float    pads_tilt(int p)      { return pad[p].hat[1] || pad[p].btn & (P_UP | P_DOWN) ? 0 : pad[p].tilt; }
 unsigned pads_taps(int p)      { unsigned t = pad[p].taps; pad[p].taps = 0; return t; }
 #endif

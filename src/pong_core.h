@@ -18,6 +18,7 @@ enum { PE_HIT, PE_SMASH, PE_SAVE, PE_GOAL, PE_ORB, PE_BLOCK, PE_WALL, PE_SUPER, 
 typedef struct { float x, y, vx, vy, spin; int on, last, smash; } pball_t;      /* centre; last = hitter or -1; smash 2 = super */
 typedef struct {
     float y, h, v;                /* top, length, speed */
+    float tilt;                   /* in: an analog stick, -1..1; 0 = go by the buttons */
     int   swing, cool, big, ice;  /* ms left */
     int   super, charge;          /* ms left of the super swing; 0..PONG_FULL, spent when it lands */
     int   shield, pts, score;

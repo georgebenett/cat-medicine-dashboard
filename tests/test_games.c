@@ -55,6 +55,20 @@ int main(void)
     assert(frame_ms(15) == frame_ms(16) && frame_ms(16) == frame_ms(17) && fabsf(frame_ms(17) - 16.667f) < 0.01f);
     assert(fabsf(frame_ms(33) - 33.333f) < 0.01f && frame_ms(5) == 5 && frame_ms(25) == 25 && frame_ms(40) == 40 && !frame_ms(0));
 
+    /* The stick: still at rest and a little off it, full before the very end, and even between. */
+    assert(!tilt_of(128, 0, 255) && !tilt_of(140, 0, 255) && tilt_of(255, 0, 255) == 1 && tilt_of(0, 0, 255) == -1);
+    assert(tilt_of(250, 0, 255) == 1 && !tilt_of(0, -32767, 32767) && tilt_of(-32767, -32767, 32767) == -1 && !tilt_of(5, 0, 0));
+    for (int v = 1; v < 256; v++) assert(tilt_of(v, 0, 255) >= tilt_of(v - 1, 0, 255));
+    for (int k = 0; k < 2; k++) {                            /* half a tilt is half the speed */
+        unsigned no[2] = { 0, 0 };
+        pong_init(&g, 0, 1);
+        g.serve_ms = 9999;
+        g.p[0].tilt = k ? 1 : 0.5f;
+        g.p[1].tilt = -g.p[0].tilt;
+        for (int f = 0; f < 15; f++) pong_step(&g, no, no, 16.667f);
+        assert(fabsf(g.p[0].v - (k ? 0.9f : 0.45f)) < 0.01f && fabsf(g.p[1].v + g.p[0].v) < 0.001f);
+    }
+
     /* Nothing jumps: a paddle picks up speed and stops over a few frames, and grows into a big one. */
     unsigned none_[2] = { 0, 0 }, down[2] = { P_DOWN, 0 };
     pong_init(&g, 0, 1);

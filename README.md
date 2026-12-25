@@ -307,7 +307,8 @@ A due dose still shows during a game, once a minute. *How to play* on a game's
 card (or Up on a controller) shows its rules; they never open by themselves.
 
 **Pong** is first to 7, two clear, 11 at most. Every return is faster than the
-last. Press A as the ball arrives to *smash* it, move as you hit to
+last. The left stick is analog: a small tilt moves the paddle slowly, a full one
+as fast as the arrows. Press A as the ball arrives to *smash* it, move as you hit to
 curve it. Every return charges the paddle (its white core grows): a plain one
 10%, a slide 18, a smash 25, both 35. Charged, L2 + R2 together as the ball
 arrives is a *super smash* at four times the speed. Send the ball through an
