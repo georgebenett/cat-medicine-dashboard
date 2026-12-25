@@ -345,7 +345,7 @@ static struct { int x, y, h, look; } pad_was[2];
 static int trail_ms, call_ms, orb_was;
 static struct { float heat; uint8_t lvl; uint32_t col; } dots[GR][GC];
 static struct { float x, y, r, far; uint32_t col; } ring[RINGS];      /* spreading from a hit; far 0: free */
-static int pop_ms[2], pop_was[2], hurt_ms[2];         /* a score lighting up, a half that let one in */
+static int pop_ms[2], pop_was[2], hurt_ms[2], hurt_on[2];         /* a score lighting up, a half that let one in */
 static int kmh;
 static uint32_t mid_col;
 
@@ -398,6 +398,23 @@ static void speed_read(void)
         if (pg.b[i].on) v = LV_MAX(v, pg.b[i].vx * pg.b[i].vx + pg.b[i].vy * pg.b[i].vy);
     kmh = (int)(sqrtf(v) * 100 + 0.5f);
     dirty(540, 640, 200, 60);
+}
+/* A half that let one in flashes: four strips, one after the other from the
+ * goal line, as lighting it all at once takes longer than a frame. */
+#define STRIP   (PONG_W / 8)
+#define HURT_MS 220
+static int strip_x(int p, int k) { return p ? PONG_W - (k + 1) * STRIP : k * STRIP; }
+static void hurt_step(int p, int dt)
+{
+    int on = 0;
+    if (hurt_ms[p] > 0 && (hurt_ms[p] -= dt) > 0)
+        for (int k = 0; k < 4; k++) {
+            int t = HURT_MS - hurt_ms[p] - k * 34;
+            if (t >= 0 && t < 85) on |= 1 << k;
+        }
+    for (int k = 0; k < 4; k++)
+        if ((on ^ hurt_on[p]) >> k & 1) dirty(strip_x(p, k), 0, STRIP, PONG_H);
+    hurt_on[p] = on;
 }
 /* The middle heats up with the rally, or takes the colour of whoever could win now. */
 static uint32_t middle_col(void)
@@ -452,7 +469,7 @@ static void pong_start(void)
     for (int i = 0; i < PONG_BALLS; i++) for (int k = 0; k < TRAIL; k++) trail[i][k].x = -999;
     memset(dots, 0, sizeof dots);
     memset(ring, 0, sizeof ring);
-    call_ms = kmh = pop_ms[0] = pop_ms[1] = pop_was[0] = pop_was[1] = hurt_ms[0] = hurt_ms[1] = 0;
+    call_ms = kmh = pop_ms[0] = pop_ms[1] = pop_was[0] = pop_was[1] = hurt_ms[0] = hurt_ms[1] = hurt_on[0] = hurt_on[1] = 0;
     mid_col = middle_col();
     speed_read();
     orb_was = -1;
@@ -501,8 +518,7 @@ static void pong_show_events(void)
             ripple(x, y, 1500, P_COL[p]);
             call_out("GOAL!", P_COL[p], 800);
             pop_ms[p] = 900;
-            hurt_ms[!p] = 160;
-            dirty(p ? 0 : PONG_W / 2, 0, PONG_W / 2, PONG_H);
+            hurt_ms[!p] = HURT_MS;
             break;
         case PE_WALL:
             burst(x, y, 3, 0.2f, C_WHITE);
@@ -529,7 +545,7 @@ static int pong_play(int dt)
         dirty(540, 640, 200, 60);
     }
     for (int p = 0; p < 2; p++) {
-        if (hurt_ms[p] > 0 && (hurt_ms[p] -= dt) <= 0) dirty(p ? PONG_W / 2 : 0, 0, PONG_W / 2, PONG_H);
+        hurt_step(p, dt);
         pop_ms[p] = LV_MAX(pop_ms[p] - dt, 0);
         int k = (pop_ms[p] + 149) / 150;
         if (k != pop_was[p]) dirty(320 + p * 640 - 140, 200, 280, 250);
@@ -607,7 +623,7 @@ static void court_draw(lv_draw_ctx_t *dc)
     char s[24];
     for (int p = 0; p < 2; p++) {
         int x = p * PONG_W / 2;
-        rect(dc, x, 0, PONG_W / 2, PONG_H, fade(P_COL[p], hurt_ms[p] > 0 ? 5 : 1, 12), 0);
+        for (int k = 0; k < 4; k++) rect(dc, strip_x(p, k), 0, STRIP, PONG_H, fade(P_COL[p], hurt_on[p] >> k & 1 ? 5 : 1, 12), 0);
         rect(dc, x, 0, PONG_W / 2, 4, fade(P_COL[p], 1, 2), 0);              /* the walls */
         rect(dc, x, PONG_H - 4, PONG_W / 2, 4, fade(P_COL[p], 1, 2), 0);
         snprintf(s, sizeof s, "%d", pg.p[p].pts);
