@@ -1,14 +1,18 @@
 /* Any gamepad the kernel knows: the 8BitDo Lite 2 is a "Pro Controller" with
  * its switch on S (hid-nintendo) and a plain HID gamepad on D. Both use the
- * same button codes. Hot-plug is a look through /dev/input once a second. */
+ * same button codes.
+ *
+ * Hot-plug: inotify says when /dev/input changes, and only then is it searched.
+ * Closing an input device blocks for 40-100 ms, so searching on a timer froze
+ * the whole screen once a second. */
 #ifdef __linux__
 #include "pads.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
-#include <time.h>
 #include <unistd.h>
 #include <linux/input.h>
 
@@ -99,9 +103,14 @@ static void on_event(int p, const struct input_event *e)
 
 void pads_poll(void)
 {
-    static time_t looked;
-    time_t now = time(NULL);
-    if (now != looked) { looked = now; look_for_pads(); }
+    static int watch = -1, look = 1;
+    char ev[1024];
+    if (watch < 0 && look) {
+        watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (watch < 0 || inotify_add_watch(watch, "/dev/input", IN_CREATE | IN_ATTRIB) < 0) perror("pads: inotify");
+    }
+    while (watch >= 0 && read(watch, ev, sizeof ev) > 0) look = 1;
+    if (look) { look = 0; look_for_pads(); }
 
     for (int p = 0; p < PADS; p++) {
         struct input_event e;
@@ -112,6 +121,7 @@ void pads_poll(void)
             printf("pad %d: gone\n", p + 1);
             close(pad[p].fd);
             memset(&pad[p], 0, sizeof pad[p]);
+            look = 1;                                          /* a third one may be waiting */
         }
     }
 }
