@@ -65,7 +65,8 @@ static void look_for_pads(void)
 static unsigned btn_bit(int code)
 {
     if (code >= BTN_SOUTH && code <= BTN_Z) return P_A;
-    if (code >= BTN_TL && code <= BTN_TR2)  return P_DROP;
+    if (code == BTN_TL || code == BTN_TL2)  return P_DROP | P_SL;
+    if (code == BTN_TR || code == BTN_TR2)  return P_DROP | P_SR;
     switch (code) {
     case BTN_START:      return P_START;
     case BTN_SELECT:     return P_MENU;

@@ -28,6 +28,7 @@ int main(void)
         while (!over) {
             unsigned h[2] = { bot(&g, 0, &s), bot(&g, 1, &s) };
             unsigned t[2] = { rand_r(&s) % 12 ? 0 : P_A, rand_r(&s) % 12 ? 0 : P_A };
+            for (int p = 0; p < 2; p++) if (rand_r(&s) % 12 == 0) { h[p] |= P_BOTH; t[p] |= P_BOTH; }
             int a = g.p[0].pts + g.p[1].pts;
             over = pong_step(&g, h, t, dt);
             for (int i = 0; i < g.n_ev; i++) seen[g.ev[i].type]++;
@@ -49,6 +50,27 @@ int main(void)
     assert(pong_match_point(&g) == 1);
     g.p[0].pts = 10; g.p[1].pts = 9;
     assert(pong_match_point(&g) == 0);
+
+    /* The super smash: what charges it, and that only both buttons fire it. */
+    static const struct { unsigned held, taps; int gain; } C[] = {
+        { 0, 0, 10 }, { P_DOWN, 0, 18 }, { 0, P_A, 25 }, { P_DOWN, P_A, 35 },
+        { P_BOTH, P_BOTH, 10 } };                    /* not charged: an ordinary return */
+    float plain = 0;
+    for (int i = 0; i < 8; i++) {
+        int full = i >= 5;
+        unsigned h[2] = { full ? i == 5 ? P_SL : P_BOTH : C[i].held, 0 };
+        unsigned t[2] = { full ? i == 7 ? 0 : h[0] : C[i].taps, 0 };          /* 5: one button, 6: both, 7: held since before */
+        pong_init(&g, 0, 1);
+        g.serve_ms = 0;
+        g.p[0].charge = full ? PONG_FULL : 0;
+        g.b[0] = (pball_t){ .x = PONG_FACE + PONG_R + 5, .y = g.p[0].y + 75, .vx = -0.5f, .on = 1, .last = 1 };
+        pong_step(&g, h, t, 17);
+        assert(g.b[0].last == 0);
+        float v = hypotf(g.b[0].vx, g.b[0].vy);
+        if (!i) plain = v;
+        if (!full) assert(g.p[0].charge == C[i].gain);
+        else assert(g.p[0].charge == (i == 6 ? 0 : PONG_FULL) && fabsf(v - plain * (i == 6 ? 2 : 1)) < 0.01f);
+    }
 
     score_t all[8], top[3];
     const char *lines[] = { "2026-12-25T21:00,pong,100,George,beat Anna 7-3\n", "2026-12-25T21:00,pong,300,Anna,\n",

@@ -8,14 +8,18 @@
 #define PONG_ORB_R  34
 #define PONG_BALLS  3
 #define PONG_SWING  170           /* A swings for this long; meet the ball in it to smash */
+#define PONG_SUPER  350           /* the same for L2 + R2, once charged: twice the speed */
+#define PONG_FULL   100           /* charge */
+#define P_BOTH      (P_SL | P_SR)
 
 enum { ORB_MULTI, ORB_BIG, ORB_SHIELD, ORB_ICE, N_ORBS };
-enum { PE_HIT, PE_SMASH, PE_SAVE, PE_GOAL, PE_ORB, PE_BLOCK, PE_WALL, N_PE };  /* SAVE: a smash was returned */
+enum { PE_HIT, PE_SMASH, PE_SAVE, PE_GOAL, PE_ORB, PE_BLOCK, PE_WALL, PE_SUPER, PE_READY, N_PE };  /* SAVE: a smash was returned */
 
-typedef struct { float x, y, vx, vy, spin; int on, last, smash; } pball_t;      /* centre; last = hitter or -1 */
+typedef struct { float x, y, vx, vy, spin; int on, last, smash; } pball_t;      /* centre; last = hitter or -1; smash 2 = super */
 typedef struct {
     float y, h, v;                /* top, length, speed */
     int   swing, cool, big, ice;  /* ms left */
+    int   super, charge;          /* ms left of the super swing; 0..PONG_FULL, spent when it lands */
     int   shield, pts, score;
 } ppad_t;
 typedef struct {

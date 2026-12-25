@@ -1,7 +1,8 @@
 /* First to 7, two clear, 11 at most.
  *
  * Every return is faster than the last. A swing timed right smashes the ball;
- * a paddle moving as it hits makes it curve. Orbs in the middle go to whoever
+ * a paddle moving as it hits makes it curve. Every return charges the super
+ * smash, and the fancier the return the more: see hit(). Orbs in the middle go to whoever
  * last hit the ball that takes them. */
 #include "pong_core.h"
 #include "pads.h"
@@ -58,7 +59,7 @@ void pong_init(pong_t *g, int cpu, unsigned seed)
 }
 
 /* The Pi watches the nearest ball coming its way, and sharpens up as it falls behind. */
-static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed)
+static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed, int dt)
 {
     const pball_t *t = NULL;
     for (int i = 0; i < PONG_BALLS; i++)
@@ -70,7 +71,10 @@ static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed)
     float off = t->y - (g->p[1].y + g->p[1].h / 2);
     if (off > 24) *held = P_DOWN;
     if (off < -24) *held = P_UP;
-    if (PONG_W - PONG_FACE - t->x < t->vx * 90 && rnd(g, 100) < 8) *taps = P_A;
+    if (PONG_W - PONG_FACE - t->x < t->vx * 90) {       /* chances per ms, whatever the frame rate */
+        if (rnd(g, 1000) < dt * 5 / 2) *taps = P_A;
+        if (g->p[1].charge >= PONG_FULL && rnd(g, 1000) < dt * 2) { *held |= P_BOTH; *taps |= P_BOTH; }
+    }
 }
 
 static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float speed, int dt)
@@ -78,12 +82,15 @@ static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float sp
     ppad_t *d = &g->p[p];
     if (d->swing > 0) d->swing -= dt;
     if (d->cool > 0)  d->cool -= dt;
+    if (d->super > 0) d->super -= dt;
     if (d->ice > 0)   d->ice -= dt;
     if (d->big > 0)   d->big -= dt;
     float want = d->big > 0 ? 240 : 150;
     d->y += (d->h - want) / 2;
     d->h = want;
     if ((taps & P_A) && d->cool <= 0) { d->swing = PONG_SWING; d->cool = 480; }
+    /* Mistimed, it costs nothing: the charge goes when it hits. */
+    if ((held & P_BOTH) == P_BOTH && (taps & P_BOTH) && d->charge >= PONG_FULL) d->super = PONG_SUPER;
     if (d->ice > 0) speed *= 0.4f;
     d->v = held & P_UP ? -speed : held & P_DOWN ? speed : 0;
     d->y = clamp(d->y + d->v * dt, 8, PONG_H - 8 - d->h);
@@ -93,21 +100,26 @@ static void hit(pong_t *g, pball_t *b, int p)
 {
     ppad_t *d = &g->p[p];
     float at = clamp((b->y - d->y - d->h / 2) / (d->h / 2), -1, 1);
-    int smash = d->swing > 0, saved = b->smash;
+    int smash = d->super > 0 ? 2 : d->swing > 0, saved = b->smash, slide = d->v != 0;
     if (++g->rally > g->best_rally) g->best_rally = g->rally;
     float v = 0.55f + 0.04f * g->rally;
     if (v > 1.25f) v = 1.25f;
-    if (smash) v *= 1.5f;
+    if (smash) v *= smash == 2 ? 2 : 1.5f;
+    if (smash == 2) d->charge = 0;
+    else if (d->charge < PONG_FULL) {
+        d->charge += smash && slide ? 35 : smash ? 25 : slide ? 18 : 10;
+        if (d->charge >= PONG_FULL) { d->charge = PONG_FULL; event(g, PE_READY, p, b->x, b->y); }
+    }
     b->vx = (p ? -v : v) * cosf(at * 0.85f);
     b->vy = v * sinf(at * 0.85f);
     b->spin = d->v * 0.0007f;
     b->smash = smash;
     b->last = p;
-    d->swing = 0;
+    d->swing = d->super = 0;
     d->score += 10 + 2 * g->rally + (smash ? 25 : 0) + (saved ? 25 : 0);
     /* The harder the hit, the longer the world holds its breath. */
-    g->stop_ms = smash ? 60 + 5 * (g->rally < 12 ? g->rally : 12) : 0;
-    event(g, smash ? PE_SMASH : saved ? PE_SAVE : PE_HIT, p, b->x, b->y);
+    g->stop_ms = smash == 2 ? 170 : smash ? 60 + 5 * (g->rally < 12 ? g->rally : 12) : 0;
+    event(g, smash == 2 ? PE_SUPER : smash ? PE_SMASH : saved ? PE_SAVE : PE_HIT, p, b->x, b->y);
 }
 
 static void take_orb(pong_t *g, const pball_t *b)
@@ -181,10 +193,10 @@ int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], int dt)
     unsigned h[2] = { held[0], held[1] }, t[2] = { taps[0], taps[1] };
     float speed[2] = { 0.9f, 0.9f };
     g->n_ev = 0;
-    if (g->cpu) cpu_play(g, &h[1], &t[1], &speed[1]);
+    if (g->cpu) cpu_play(g, &h[1], &t[1], &speed[1], dt);
     if (g->stop_ms > 0) {
         g->stop_ms -= dt;
-        for (int p = 0; p < 2; p++) paddle_step(g, p, 0, t[p], 0, 0);      /* a swing now still counts */
+        for (int p = 0; p < 2; p++) paddle_step(g, p, h[p] & P_BOTH, t[p], 0, 0);      /* a swing now still counts */
         return 0;
     }
     for (int p = 0; p < 2; p++) paddle_step(g, p, h[p], t[p], speed[p], dt);

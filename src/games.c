@@ -330,6 +330,7 @@ static void tetris_draw(lv_draw_ctx_t *dc)
 #define LUNGE   12
 #define GLOW    6
 #define GOLD    0xFFD200
+#define VIOLET  0xB46BFF             /* the super smash, and a paddle charged for it */
 #define GC      20                   /* the court is a field of dots, lit by the ball */
 #define GR      11
 #define GX(c)   (32 + (c) * 64)
@@ -381,7 +382,7 @@ static void dots_step(int dt)
             float dx = b->x - GX(c), dy = b->y - GY(r), d2 = dx * dx + dy * dy;
             if (!b->on || d2 > 105 * 105) continue;
             float v = 0.4f * (1 - d2 / (105 * 105));        /* a hint: the ball is what to watch */
-            if (v > h) { h = v; dots[r][c].col = b->smash ? GOLD : b->last < 0 ? C_WHITE : P_COL[b->last]; }
+            if (v > h) { h = v; dots[r][c].col = b->smash ? b->smash == 2 ? VIOLET : GOLD : b->last < 0 ? C_WHITE : P_COL[b->last]; }
         }
         for (int i = 0; i < RINGS; i++) {
             if (ring[i].far <= 0) continue;
@@ -452,7 +453,7 @@ static int pong_look(int p)          /* what changes a paddle's picture, besides
 {
     const ppad_t *d = &pg.p[p];
     int blink = (d->big > 0 && d->big < 1500 && d->big / 150 % 2) || (d->ice > 0 && d->ice < 900 && d->ice / 150 % 2);
-    return (d->swing > 0) | (d->ice > 0) << 1 | d->shield << 2 | (d->cool > 0) << 3 | blink << 4;
+    return (d->swing > 0) | (d->ice > 0) << 1 | d->shield << 2 | (d->cool > 0) << 3 | blink << 4 | (d->super > 0) << 5 | d->charge << 6;
 }
 static int pong_px(int p) { int k = pg.p[p].swing > 0 ? LUNGE : 0; return p ? PONG_W - PONG_FACE - k : PONG_FACE - PONG_PW + k; }
 static void pong_moving_dirty(void)
@@ -499,6 +500,16 @@ static void pong_show_events(void)
             ripple(x, y, 620, GOLD);
             pads_rumble(p, 100, 160);
             call_out("SMASH!", P_COL[p], 600);
+            break;
+        case PE_SUPER:
+            burst(x, y, 30, 0.9f, VIOLET);
+            ripple(x, y, 1100, VIOLET);
+            pads_rumble(p, 100, 350);
+            call_out("SUPER SMASH!", VIOLET, 900);
+            break;
+        case PE_READY:
+            pads_rumble(p, 60, 250);
+            call_out("SUPER READY: L2 + R2", P_COL[p], 1300);
             break;
         case PE_SAVE:
             burst(x, y, 10, 0.4f, C_WHITE);
@@ -664,11 +675,15 @@ static void paddle_draw(lv_draw_ctx_t *dc, int p)
     int x = pong_px(p), y = (int)d->y, h = (int)d->h, look = pong_look(p);
     uint32_t c = look & 16 ? C_WHITE : d->ice > 0 ? 0x9FE8FF : P_COL[p];
     if (d->swing > 0) c = GOLD;
+    if (d->super > 0) c = VIOLET;
     rect(dc, x - GLOW, y - GLOW, PONG_PW + 2 * GLOW, h + 2 * GLOW, fade(c, 1, 3), 12 + GLOW);
     rect(dc, x, y, PONG_PW, h, fade(c, 3, 5), 12);
     rect(dc, p ? x : x + 8, y, PONG_PW - 8, h, c, 8);                         /* the lit face */
-    /* The core is the smash: bright when ready, dark while it recovers. */
-    rect(dc, x + 9, y + h / 2 - 22, 6, 44, d->cool > 0 ? fade(c, 1, 3) : C_WHITE, 3);
+    /* The core is the power: it grows with every return, and turns violet when
+     * the super smash is ready. Dark while a normal smash recovers. */
+    int core = 14 + (h - 34) * d->charge / PONG_FULL, full = d->charge >= PONG_FULL;
+    if (full) rect(dc, x + 6, y + (h - core) / 2 - 3, 12, core + 6, C_WHITE, 6);
+    rect(dc, x + 9, y + (h - core) / 2, 6, core, full ? 0x7A2BE0 : d->cool > 0 ? fade(c, 1, 3) : C_WHITE, 3);
 }
 static void pong_draw(lv_draw_ctx_t *dc)
 {
@@ -686,11 +701,11 @@ static void pong_draw(lv_draw_ctx_t *dc)
         for (int k = TRAIL - 1; k > 0; k--) {
             int r = PONG_R * (TRAIL - k) / TRAIL;
             if (trail[i][k].x != -999)
-                rect(dc, trail[i][k].x - r, trail[i][k].y - r, 2 * r, 2 * r, b->smash ? FIRE[k] : fade(c, TRAIL - k + 1, TRAIL + 2), LV_RADIUS_CIRCLE);
+                rect(dc, trail[i][k].x - r, trail[i][k].y - r, 2 * r, 2 * r, b->smash == 2 ? fade(VIOLET, TRAIL - k + 2, TRAIL + 1) : b->smash ? FIRE[k] : fade(c, TRAIL - k + 1, TRAIL + 2), LV_RADIUS_CIRCLE);
         }
         if (!b->on) continue;
-        rect(dc, x - PONG_R - GLOW, y - PONG_R - GLOW, 2 * (PONG_R + GLOW), 2 * (PONG_R + GLOW), fade(b->smash ? GOLD : c, 2, 5), LV_RADIUS_CIRCLE);
-        rect(dc, x - PONG_R, y - PONG_R, 2 * PONG_R, 2 * PONG_R, b->smash ? GOLD : 0xE4E6E8, LV_RADIUS_CIRCLE);
+        rect(dc, x - PONG_R - GLOW, y - PONG_R - GLOW, 2 * (PONG_R + GLOW), 2 * (PONG_R + GLOW), fade(b->smash == 2 ? VIOLET : b->smash ? GOLD : c, b->smash == 2 ? 4 : 2, 5), LV_RADIUS_CIRCLE);
+        rect(dc, x - PONG_R, y - PONG_R, 2 * PONG_R, 2 * PONG_R, b->smash == 1 ? GOLD : b->smash ? C_WHITE : 0xE4E6E8, LV_RADIUS_CIRCLE);
         rect(dc, x - 8, y - 9, 9, 9, C_WHITE, LV_RADIUS_CIRCLE);               /* where the light hits it */
     }
     for (int i = 0; i < SPARKS; i++)
@@ -914,29 +929,28 @@ static void rules_draw(lv_draw_ctx_t *dc)
         struct { const char *icon, *what, *how; } r[2][4];      /* left: the controls. An orb has no icon */
     } R[N_GAMES] = {
         { "Eat the most apples in 2 minutes.", "Good to know", {
-            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Steer", "With the arrows or the stick" },
-              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Steer", "With the arrows or the stick" } },
             { { "+1", "Eat", "Every apple makes you longer" },
               { "-2", "Crash", "Costs two apples, then you are back" },
               { LV_SYMBOL_LOOP, "Edges", "Out on one side, in on the other" } } } },
         { "Fill rows to clear them. With two players, the last one standing wins.", "Good to know", {
             { { LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "Move", "Left and right. Down goes faster" },
               { "A", "Turn", "A, B, X or Y" },
-              { "L R", "Drop", "A shoulder button drops it at once" },
-              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+              { "L R", "Drop", "A shoulder button drops it at once" } },
             { { LV_SYMBOL_EYE_OPEN, "Shadow", "Shows where the piece will land" },
               { LV_SYMBOL_UP, "Attack", "Clear 2 rows at once to lift their floor" } } } },
-        { "First to 7, and 2 ahead. Every hit makes the ball faster.", "Orbs: hit one with the ball to win it", {
+        { "First to 7, and 2 ahead. Every hit is faster, and charges your paddle.", "Orbs: hit one with the ball to win it", {
             { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Move", "With the arrows or the stick" },
               { "A", "Smash", "Press A just as the ball arrives" },
-              { LV_SYMBOL_REFRESH, "Curve", "Keep moving while you hit the ball" },
-              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+              { LV_SYMBOL_REFRESH, "Slide", "Move as you hit: curves, charges more" },
+              { "L2 R2", "Super smash", "Both, when charged: double speed" } },
             { { NULL, "Three balls", "Two extra balls join in" },
               { NULL, "Big paddle", "Yours grows for 9 seconds" },
               { NULL, "Shield", "Stops one goal for you" },
               { NULL, "Freeze", "Slows the other player down" } } } },
     };
     page_head(dc, "HOW TO PLAY");
+    label(dc, 48, 646, 290, "Start: pause   Select: leave", &gb_r24, C_GREY, LV_TEXT_ALIGN_LEFT);
     label(dc, 48, 108, 1184, R[board_game].goal, &gb_b32, C_WHITE, LV_TEXT_ALIGN_LEFT);
     for (int c = 0; c < 2; c++) {
         int x = 32 + c * 614;
