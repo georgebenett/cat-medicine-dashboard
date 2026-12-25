@@ -11,6 +11,8 @@ app
 # device state, written by the app
 cat_log.csv
 scores.csv
+pong_tune.txt
+pong_tune.txt.tmp
 cat_cfg.txt
 
 # written by the timers / hue daemon, regenerated on every run

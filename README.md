@@ -317,6 +317,13 @@ harder as it falls behind.
 
 ![Pong](docs/pong.png)
 
+*Tune* on Pong's card, or L in a paused match, lets each player set their own
+racket: sensitivity, response curve, dead zone, inertia and rumble. The arrows
+change them, and the stick moves the real racket at the edge of the screen to
+try them. Top speed is the same for everybody, so scores stay comparable. It is
+kept per side in `pong_tune.txt` (`p1_inertia=35`), which can also be edited by
+hand while the app is stopped.
+
 ![Leaderboard](docs/leaderboard.png)
 
 After a game whoever makes the top 8 signs the **leaderboard**: pick a name

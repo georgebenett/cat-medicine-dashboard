@@ -146,6 +146,12 @@ void pads_rumble(int p, int strength, int ms)
 }
 int      pads_connected(int p) { return pad[p].fd > 0; }
 unsigned pads_held(int p)      { return pad[p].held; }
+unsigned pads_arrows(int p)
+{
+    const int *hat = pad[p].hat;
+    return (pad[p].btn & (P_LEFT | P_RIGHT | P_UP | P_DOWN)) | (hat[0] < 0 ? P_LEFT : hat[0] > 0 ? P_RIGHT : 0)
+                                                             | (hat[1] < 0 ? P_UP : hat[1] > 0 ? P_DOWN : 0);
+}
 float    pads_tilt(int p)      { return pad[p].hat[1] || pad[p].btn & (P_UP | P_DOWN) ? 0 : pad[p].tilt; }
 unsigned pads_taps(int p)      { unsigned t = pad[p].taps; pad[p].taps = 0; return t; }
 #endif

@@ -6,6 +6,7 @@
 #include "pads.h"
 #include "pong_core.h"
 #include "scores.h"
+#include "tune.h"
 #include "tetris_engine.h"
 #include "ui.h"
 #include <math.h>
@@ -28,7 +29,7 @@ LV_FONT_DECLARE(gb_num300);
 
 static const uint32_t P_COL[2] = { C_P1, C_P2 };
 static lv_obj_t *arena, *panel, *lbl_score[2], *lbl_mid, *lbl_count;
-static enum { COUNT, PLAY, PAUSED, OVER, SIGN, BOARD, RULES } state;
+static enum { COUNT, PLAY, PAUSED, OVER, SIGN, BOARD, RULES, TUNE } state;
 static int      game, np, state_ms;
 static uint32_t last_tick;
 static unsigned seed;
@@ -352,6 +353,17 @@ static int kmh;
 static float lunge[2], bar[2];       /* as drawn: they glide to where the game has them */
 static uint32_t mid_col;
 
+static tune_t tune[2];               /* each player's own racket */
+
+static void buzz(int p, int strength, int ms) { if (tune[p].v[T_RUMBLE]) pads_rumble(p, strength * tune[p].v[T_RUMBLE] / 100, ms); }
+static void racket_in(int p)
+{
+    ppad_t *d = &pg.p[p];
+    d->tilt = tune_out(&tune[p], pads_tilt(p));
+    d->tau = tune[p].v[T_INERTIA];
+    d->top = LV_MIN(tune[p].v[T_SENS], 100) / 100.0f;
+}
+
 static void circle_dirty(int x, int y, int r) { dirty(x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3); }
 
 static uint32_t fade(uint32_t c, int k, int of)
@@ -496,35 +508,35 @@ static void pong_show_events(void)
         case PE_HIT:
             burst(x, y, 4, 0.25f, P_COL[p]);
             ripple(x, y, 260, P_COL[p]);
-            pads_rumble(p, 25, 60);
+            buzz(p, 25, 60);
             break;
         case PE_SMASH:
             burst(x, y, 16, 0.6f, GOLD);
             ripple(x, y, 620, GOLD);
-            pads_rumble(p, 100, 160);
+            buzz(p, 100, 160);
             call_out("SMASH!", P_COL[p], 600);
             break;
         case PE_SUPER:
             burst(x, y, 30, 0.9f, VIOLET);
             ripple(x, y, 1100, VIOLET);
-            pads_rumble(p, 100, 350);
+            buzz(p, 100, 350);
             call_out("SUPER SMASH!", VIOLET, 900);
             break;
         case PE_READY:
-            pads_rumble(p, 60, 250);
+            buzz(p, 60, 250);
             call_out("SUPER READY: L2 + R2", P_COL[p], 1300);
             break;
         case PE_SAVE:
             burst(x, y, 10, 0.4f, C_WHITE);
             ripple(x, y, 420, C_WHITE);
-            pads_rumble(p, 60, 120);
+            buzz(p, 60, 120);
             call_out("WHAT A SAVE!", P_COL[p], 900);
             break;
         case PE_ORB:
             burst(x, y, 16, 0.4f, ORB_COL[(orb_was + N_ORBS) % N_ORBS]);
             ripple(x, y, 480, ORB_COL[(orb_was + N_ORBS) % N_ORBS]);
             call_out(ORB_SAY[(orb_was + N_ORBS) % N_ORBS], P_COL[p], 1100);
-            pads_rumble(p, 50, 200);
+            buzz(p, 50, 200);
             break;
         case PE_BLOCK:
             burst(x, y, 12, 0.4f, GOLD);
@@ -533,7 +545,7 @@ static void pong_show_events(void)
             break;
         case PE_GOAL:
             burst(x, y, 30, 0.7f, P_COL[p]);
-            pads_rumble(!p, 100, 350);
+            buzz(!p, 100, 350);
             ripple(x, y, 1500, P_COL[p]);
             call_out("GOAL!", P_COL[p], 800);
             pop_ms[p] = 900;
@@ -546,6 +558,21 @@ static void pong_show_events(void)
     }
 }
 
+static void rackets_move(float dt)
+{
+    for (int p = 0; p < 2; p++) {
+        int out = pg.p[p].swing > 0;
+        lunge[p] = glide(lunge[p], out ? LUNGE : 0, (out ? 0.4f : 0.12f) * dt);
+        bar[p] = glide(bar[p], pg.p[p].charge, 0.15f * dt);
+        int x = pong_px(p), y = (int)pg.p[p].y, ph = (int)pg.p[p].h, look = pong_look(p);
+        if (x != pad_was[p].x || y != pad_was[p].y || ph != pad_was[p].h || look != pad_was[p].look) {
+            dirty(pad_was[p].x - GLOW, pad_was[p].y - GLOW, PONG_PW + 2 * GLOW, pad_was[p].h + 2 * GLOW);
+            dirty(x - GLOW, y - GLOW, PONG_PW + 2 * GLOW, ph + 2 * GLOW);
+            if ((look ^ pad_was[p].look) & 4) dirty(p ? PONG_W - 16 : 0, 0, 16, PONG_H);
+        }
+        pad_was[p].x = x; pad_was[p].y = y; pad_was[p].h = ph; pad_was[p].look = look;
+    }
+}
 static int pong_play(float dt)
 {
     unsigned h[2] = { pads_held(0), pads_held(1) }, t[2] = { pads_taps(0), pads_taps(1) };
@@ -553,7 +580,7 @@ static int pong_play(float dt)
     float ox = pg.ox, oy = pg.oy;
     pong_moving_dirty();
 
-    for (int p = 0; p < 2; p++) pg.p[p].tilt = p < np ? pads_tilt(p) : 0;
+    for (int p = 0; p < np; p++) racket_in(p);
     int over = pong_step(&pg, h, t, dt);
     pong_show_events();
     dots_step(dt);
@@ -596,18 +623,7 @@ static int pong_play(float dt)
         circle_dirty((int)ox, (int)oy, PONG_ORB_R);
         circle_dirty((int)pg.ox, (int)pg.oy, PONG_ORB_R);
     }
-    for (int p = 0; p < 2; p++) {
-        int out = pg.p[p].swing > 0;
-        lunge[p] = glide(lunge[p], out ? LUNGE : 0, (out ? 0.4f : 0.12f) * dt);
-        bar[p] = glide(bar[p], pg.p[p].charge, 0.15f * dt);
-        int x = pong_px(p), y = (int)pg.p[p].y, ph = (int)pg.p[p].h, look = pong_look(p);
-        if (x != pad_was[p].x || y != pad_was[p].y || ph != pad_was[p].h || look != pad_was[p].look) {
-            dirty(pad_was[p].x - GLOW, pad_was[p].y - GLOW, PONG_PW + 2 * GLOW, pad_was[p].h + 2 * GLOW);
-            dirty(x - GLOW, y - GLOW, PONG_PW + 2 * GLOW, ph + 2 * GLOW);
-            if ((look ^ pad_was[p].look) & 4) dirty(p ? PONG_W - 16 : 0, 0, 16, PONG_H);
-        }
-        pad_was[p].x = x; pad_was[p].y = y; pad_was[p].h = ph; pad_was[p].look = look;
-    }
+    rackets_move(dt);
 
     /* The middle: a call for a moment, else match point, else a long rally. */
     if ((call_ms -= dt) <= 0) {
@@ -720,6 +736,106 @@ static void pong_draw(lv_draw_ctx_t *dc)
     }
     for (int i = 0; i < SPARKS; i++)
         if (spark[i].ms > 0) rect(dc, (int)spark[i].x - 4, (int)spark[i].y - 4, 8, 8, spark[i].col, 0);
+}
+
+/* --- tuning ----------------------------------------------------------
+ * Both players at once, before a match or from its pause. The arrows pick and
+ * change, so the stick is free to move the real racket at the screen's edge:
+ * it runs on the game's own rules, in a match that never serves. */
+#define TUNE_FILE  "pong_tune.txt"
+#define TX(p)      (96 + (p) * 564)  /* 524 wide, clear of the rackets */
+#define TROW(i)    (84 + (i) * 55)   /* the last row puts it all back */
+#define TBAR_X     190
+#define TBAR_W     230
+#define TG_Y       462               /* the curve: stick across, speed up */
+#define TG_W       300
+#define TG_H       140
+static pong_t   kept;                /* the paused match */
+static int      tune_paused, tune_sel[2], tune_rep[2], tune_was[2];
+static unsigned tune_held[2];
+
+static void tune_load(void)
+{
+    static int loaded;
+    char line[64];
+    if (loaded++) return;
+    for (int p = 0; p < 2; p++) tune_reset(&tune[p]);
+    FILE *f = fopen(TUNE_FILE, "r");
+    while (f && fgets(line, sizeof line, f)) tune_line(tune, line);
+    if (f) fclose(f);
+}
+static void tune_save(void)
+{
+    FILE *f = fopen(TUNE_FILE ".tmp", "w");
+    for (int k = 0; f && k < 2 * N_TUNE; k++) fprintf(f, "p%d_%s=%d\n", k / N_TUNE + 1, TUNES[k % N_TUNE].key, tune[k / N_TUNE].v[k % N_TUNE]);
+    if (!f || fclose(f) || rename(TUNE_FILE ".tmp", TUNE_FILE)) perror(TUNE_FILE);
+}
+static void tune_row_dirty(int p, int i) { dirty(TX(p), TROW(i), 524, 50); }
+static void tune_graph_dirty(int p) { dirty(TX(p), TG_Y, 524, TG_H); }
+static void tune_pick(int p, int i)
+{
+    tune_row_dirty(p, tune_sel[p]);
+    tune_sel[p] = i;
+    tune_row_dirty(p, i);
+    dirty(TX(p), 418, 524, 36);
+}
+static void tune_change(int p, int i, int v)
+{
+    int was = tune[p].v[i];
+    tune_set(&tune[p], i, v);
+    if (tune[p].v[i] == was) return;
+    tune_row_dirty(p, i);
+    tune_graph_dirty(p);
+    if (i == T_RUMBLE) buzz(p, 100, 150);
+}
+static void tune_defaults(int p) { for (int i = 0; i < N_TUNE; i++) tune_change(p, i, TUNES[i].def); }
+
+static void tune_draw(lv_draw_ctx_t *dc)
+{
+    rect(dc, 0, 0, 1280, 720, 0x000000, 0);
+    for (int p = 0; p < 2; p++) {
+        int x = TX(p), sel = tune_sel[p];
+        char s[40];
+        snprintf(s, sizeof s, "PLAYER %d", p + 1);
+        label(dc, x, 22, 260, s, &gb_num48, P_COL[p], LV_TEXT_ALIGN_LEFT);
+        label(dc, x + 224, 34, 300, pads_connected(p) ? "Arrows: set   Stick: try it" : "Controller off", &gb_r24, C_GREY, LV_TEXT_ALIGN_RIGHT);
+        for (int i = 0; i <= N_TUNE; i++) {
+            int y = TROW(i), on = i == sel;
+            rect(dc, x, y, 524, 50, on ? 0x3A3C3A : 0x1C1C1C, 12);
+            if (i == N_TUNE) { label(dc, x, y + 11, 524, "Back to standard (A)", &gb_r24, on ? C_WHITE : 0xB8BAB8, LV_TEXT_ALIGN_CENTER); break; }
+            int w = TBAR_W * (tune[p].v[i] - TUNES[i].lo) / (TUNES[i].hi - TUNES[i].lo);
+            label(dc, x + 16, y + 11, 170, TUNES[i].name, &gb_r24, on ? C_WHITE : 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+            rect(dc, x + TBAR_X, y + 21, TBAR_W, 8, 0x5A5C5A, 4);
+            if (w) rect(dc, x + TBAR_X, y + 21, w, 8, P_COL[p], 4);
+            rect(dc, x + TBAR_X + w - 11, y + 14, 22, 22, on ? C_WHITE : P_COL[p], LV_RADIUS_CIRCLE);
+            snprintf(s, sizeof s, "%d%s", tune[p].v[i], TUNES[i].unit);
+            label(dc, x + 424, y + 11, 88, s, &gb_r24, C_WHITE, LV_TEXT_ALIGN_RIGHT);
+        }
+        if (sel < N_TUNE) label(dc, x + 4, 422, 520, TUNES[sel].hint, &gb_r24, C_GREY, LV_TEXT_ALIGN_LEFT);
+
+        rect(dc, x, TG_Y, TG_W, TG_H, 0x1C1C1C, 12);
+        lv_draw_line_dsc_t d;
+        lv_draw_line_dsc_init(&d);
+        d.width = 4;
+        d.color = lv_color_hex(P_COL[p]);
+        float t = pads_tilt(p), in = t < 0 ? -t : t;
+        int gx = x + 16, gw = TG_W - 32, gy = TG_Y + TG_H - 16, gh = TG_H - 32;
+        lv_point_t a = { gx, gy };
+        for (int k = 1; k <= 40; k++) {
+            lv_point_t b = { gx + gw * k / 40, gy - (int)(gh * tune_out(&tune[p], k / 40.0f)) };
+            lv_draw_line(dc, &d, &a, &b);
+            a = b;
+        }
+        rect(dc, gx + (int)(gw * in) - 9, gy - (int)(gh * tune_out(&tune[p], in)) - 9, 18, 18, C_WHITE, LV_RADIUS_CIRCLE);
+        label(dc, x + 324, TG_Y + 10, 120, "Stick", &gb_r24, 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+        label(dc, x + 324, TG_Y + 52, 120, "Racket", &gb_r24, 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+        snprintf(s, sizeof s, "%d%%", (int)(in * 100 + 0.5f));
+        label(dc, x + 424, TG_Y + 10, 88, s, &gb_r24, C_WHITE, LV_TEXT_ALIGN_RIGHT);
+        snprintf(s, sizeof s, "%d%%", tune_was[p] % 1000);
+        label(dc, x + 424, TG_Y + 52, 88, s, &gb_r24, C_WHITE, LV_TEXT_ALIGN_RIGHT);
+        label(dc, x + 324, TG_Y + 96, 200, "of full speed", &gb_r24, C_GREY, LV_TEXT_ALIGN_LEFT);
+        paddle_draw(dc, p);
+    }
 }
 
 /* --- leaderboard ------------------------------------------------------
@@ -1009,6 +1125,7 @@ static void draw_cb(lv_event_t *e)
     if (state == SIGN) { sign_draw(dc); return; }
     if (state == BOARD) { board_draw(dc); return; }
     if (state == RULES) { rules_draw(dc); return; }
+    if (state == TUNE) { tune_draw(dc); return; }
     if (game == G_SNAKE) snake_draw(dc);
     else if (game == G_TETRIS) tetris_draw(dc);
     else pong_draw(dc);
@@ -1066,12 +1183,19 @@ static void round_start(void)
     lv_obj_invalidate(arena);
     set_state(COUNT);
 }
+static void tune_cb(lv_event_t *e);
 static void pause_game(const char *why)
 {
     lv_obj_add_flag(lbl_count, LV_OBJ_FLAG_HIDDEN);
     for (int p = 0; p < PADS; p++) pads_taps(p);     /* or the press that paused also resumes */
     set_state(PAUSED);
     panel_open("PAUSED", C_WHITE, why, "Continue");
+    if (game != G_PONG) return;
+    lv_obj_t *l;
+    lv_obj_set_pos(panel, 340, 140);
+    lv_obj_set_height(panel, 440);
+    vac_button(panel, 32, 324, 536, 84, 0x4A4C4A, "Tune rackets  (L)", tune_cb, 0, &l);
+    lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
 }
 /* The result, then the signing if anybody made the board, then the board. */
 static void clear_labels(void)                       /* the game's, off a full page */
@@ -1093,6 +1217,81 @@ static void to_page(int page)
         lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
     }
     board_open(game);
+}
+static void tune_open(int paused)
+{
+    lv_obj_t *l;
+    tune_paused = paused;
+    if (paused) kept = pg;
+    pong_init(&pg, 0, 1);
+    lunge[0] = lunge[1] = bar[0] = bar[1] = 0;
+    for (int p = 0; p < 2; p++) { pads_taps(p); tune_held[p] = ~0u; tune_sel[p] = tune_was[p] = 0; }
+    panel_close();
+    clear_labels();
+    set_state(TUNE);
+    panel = box(arena, 510, 618, 260, 84, 0x000000, 0);
+    vac_button(panel, 0, 0, 260, 84, C_P1, "Done", again_cb, 0, &l);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x191A1D), 0);
+    lv_obj_invalidate(arena);
+}
+static void tune_cb(lv_event_t *e) { (void)e; tune_open(1); }
+static void tune_done(void)
+{
+    if (!tune_paused) { games_stop(); return; }      /* that saves too */
+    tune_save();
+    pg = kept;
+    lunge[0] = lunge[1] = 0;
+    for (int p = 0; p < 2; p++) { bar[p] = pg.p[p].charge; lv_obj_clear_flag(lbl_score[p], LV_OBJ_FLAG_HIDDEN); }
+    lv_obj_clear_flag(lbl_mid, LV_OBJ_FLAG_HIDDEN);
+    pause_game("Start: continue     Select: games menu");
+    lv_obj_invalidate(arena);
+}
+static void tune_tick(int dt)
+{
+    static const unsigned none[2];
+    unsigned a[2] = { 0, 0 }, all = 0;
+    for (int p = 0; p < 2; p++) {
+        unsigned h = pads_arrows(p), t = h & ~tune_held[p], b = pads_taps(p);
+        int i = tune_sel[p];
+        all |= b;
+        if (h != tune_held[p]) { tune_held[p] = h; tune_rep[p] = 400; }
+        else if (h && (tune_rep[p] -= dt) <= 0) { tune_rep[p] = 60; t = h & (P_LEFT | P_RIGHT); }
+        if (t & (P_UP | P_DOWN)) tune_pick(p, (i + (t & P_DOWN ? 1 : N_TUNE)) % (N_TUNE + 1));
+        else if (i < N_TUNE && (t & (P_LEFT | P_RIGHT))) tune_change(p, i, tune[p].v[i] + (t & P_LEFT ? -1 : 1) * TUNES[i].step);
+        if (i == N_TUNE && (b & P_A)) tune_defaults(p);
+        else a[p] = b & P_A;                         /* a swing, to feel that too */
+        racket_in(p);
+    }
+    pg.serve_ms = 1000;
+    pong_step(&pg, none, a, frame_ms(dt));
+    rackets_move(frame_ms(dt));
+    for (int p = 0; p < 2; p++) {
+        float v = pg.p[p].v, t = pads_tilt(p);
+        int now = (int)((t < 0 ? -t : t) * 100 + 0.5f) * 1000 + (int)((v < 0 ? -v : v) / 0.9f * 100 + 0.5f);
+        if (now != tune_was[p]) { tune_was[p] = now; tune_graph_dirty(p); }
+    }
+    if (state_ms > 300 && (all & (P_START | P_MENU))) tune_done();
+}
+/* A finger on a slider drags it; the last row wants a proper tap. */
+static void tune_touch(int x, int y, int tap)
+{
+    for (int p = 0; p < 2; p++) {
+        int c = x - TX(p), i = (y - TROW(0)) / 55;
+        if (c < 0 || c >= 524 || y < TROW(0) || i > N_TUNE) continue;
+        if (i != tune_sel[p]) tune_pick(p, i);
+        if (i == N_TUNE) { if (tap) tune_defaults(p); }
+        else if (c >= TBAR_X - 24 && c < TBAR_X + TBAR_W + 24) {
+            int n = (TUNES[i].hi - TUNES[i].lo) * LV_CLAMP(0, c - TBAR_X, TBAR_W) / TBAR_W;
+            tune_change(p, i, TUNES[i].lo + (n + TUNES[i].step / 2) / TUNES[i].step * TUNES[i].step);
+        }
+    }
+}
+static void drag_cb(lv_event_t *e)
+{
+    lv_point_t at;
+    (void)e;
+    lv_indev_get_point(lv_indev_get_act(), &at);
+    if (state == TUNE) tune_touch(at.x, at.y, 0);
 }
 static void to_sign(void)
 {
@@ -1150,6 +1349,7 @@ static void again_cb(lv_event_t *e)
 {
     (void)e;
     if (state == OVER) { to_sign(); return; }
+    if (state == TUNE) { tune_done(); return; }
     if (state == BOARD || state == RULES) {
         if (from_menu) games_stop();
         else games_start(lv_obj_get_parent(arena), game);    /* a second player may have joined */
@@ -1195,6 +1395,7 @@ static void tap_cb(lv_event_t *e)
     (void)e;
     lv_indev_get_point(lv_indev_get_act(), &at);
     if (state == SIGN) sign_tap(at.x, at.y);
+    if (state == TUNE) tune_touch(at.x, at.y, 1);
     for (int i = 0; (state == BOARD || state == RULES) && i < N_GAMES; i++)
         if (at.y < 104 && at.x >= TAB_X(i) && at.x < TAB_X(i) + 156) board_open(i);
     if (state == PLAY || state == COUNT) pause_game("Start on the controller also pauses");
@@ -1204,12 +1405,14 @@ static void open_arena(lv_obj_t *parent, int which)
 {
     games_stop();
     scores_load();
+    tune_load();
     game = which;
     pads_pack();
     np = pads_connected(0) && pads_connected(1) ? 2 : 1;
     arena = box(parent, 0, 0, 1280, 720, 0x000000, 0);
     lv_obj_add_event_cb(arena, draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
     lv_obj_add_event_cb(arena, tap_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(arena, drag_cb, LV_EVENT_PRESSING, NULL);
 
     int pong = which == G_PONG, tet = which == G_TETRIS;
     for (int p = 0; p < 2; p++) {
@@ -1245,11 +1448,18 @@ void games_rules(lv_obj_t *parent, int which)
     from_menu = 1;
     to_page(RULES);
 }
+void games_tune(lv_obj_t *parent)
+{
+    open_arena(parent, G_PONG);
+    from_menu = 1;
+    tune_open(0);
+}
 
 void games_stop(void)
 {
     if (!arena) return;
     if (state == SIGN) sign_store();                 /* left early: keep what was signed */
+    if (state == TUNE) tune_save();
     lv_obj_del_async(arena);                         /* often called from its own button */
     lv_obj_add_flag(arena, LV_OBJ_FLAG_HIDDEN);
     arena = panel = NULL;
@@ -1267,6 +1477,7 @@ void games_tick(void)
     state_ms += dt;
 
     if (state == SIGN) { sign_tick(dt); return; }
+    if (state == TUNE) { tune_tick(dt); return; }
     if (state == BOARD || state == RULES) {
         unsigned t = pads_taps(0) | pads_taps(1);
         if (state_ms < 600) return;
@@ -1280,6 +1491,7 @@ void games_tick(void)
         if (state == OVER && state_ms < 1000) return;            /* still mashing buttons */
         if (t & P_MENU) games_stop();
         else if (t & (P_START | P_A)) again_cb(NULL);
+        else if (state == PAUSED && game == G_PONG && (t & P_DROP)) tune_open(1);
         return;
     }
 
