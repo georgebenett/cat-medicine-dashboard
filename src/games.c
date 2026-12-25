@@ -4,14 +4,18 @@
  * cells that changed: a full redraw is far too slow for this Pi. */
 #include "games.h"
 #include "pads.h"
+#include "pong_core.h"
+#include "scores.h"
 #include "tetris_engine.h"
 #include "ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 LV_FONT_DECLARE(gb_r24);
+LV_FONT_DECLARE(gb_b32);
 LV_FONT_DECLARE(gb_num48);
 LV_FONT_DECLARE(gb_num120);
 
@@ -22,8 +26,8 @@ LV_FONT_DECLARE(gb_num120);
 
 static const uint32_t P_COL[2] = { C_P1, C_P2 };
 static lv_obj_t *arena, *panel, *lbl_score[2], *lbl_mid, *lbl_count;
-static enum { COUNT, PLAY, PAUSED, OVER } state;
-static int      game, np, state_ms, best[N_GAMES];
+static enum { COUNT, PLAY, PAUSED, OVER, SIGN, BOARD } state;
+static int      game, np, state_ms;
 static uint32_t last_tick;
 static unsigned seed;
 
@@ -44,6 +48,24 @@ static void dirty(int x, int y, int w, int h)
 {
     lv_area_t a = { x, y, x + w - 1, y + h - 1 };
     lv_obj_invalidate_area(arena, &a);
+}
+
+static void label(lv_draw_ctx_t *dc, int x, int y, int w, const char *s, const lv_font_t *f, uint32_t col, lv_text_align_t al)
+{
+    lv_area_t a = { x, y, x + w - 1, y + lv_font_get_line_height(f) - 1 }, clip;
+    if (!_lv_area_intersect(&clip, &a, dc->clip_area)) return;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = f;
+    d.color = lv_color_hex(col);
+    d.align = al;
+    lv_draw_label(dc, &d, &a, s, NULL);
+}
+
+/* Labels redraw when set, so only set them when the text differs. */
+static void put(lv_obj_t *l, const char *s)
+{
+    if (strcmp(lv_label_get_text(l), s)) lv_label_set_text(l, s);
 }
 
 /* --- snake ----------------------------------------------------------
@@ -298,87 +320,431 @@ static void tetris_draw(lv_draw_ctx_t *dc)
     }
 }
 
-/* --- pong ----------------------------------------------------------- */
-#define PW 24
-#define PH 150
-#define BALL 28
-#define PONG_TO 7
-static float pad_y[2], bx, by, vx, vy;
-static int   pts[2], serve_ms;
+/* --- pong: pong_core.c has the rules, this is the show ---------------
+ * No screen shake: that is a full redraw, five frames on this Pi. The hits
+ * freeze, spark, kick the paddle and rumble the controller instead. */
+#define TRAIL   7
+#define SPARKS  40
+#define LUNGE   12
+static const uint32_t ORB_COL[N_ORBS] = { C_WHITE, 0x04DE71, 0xFFD200, 0x9FE8FF };
+static pong_t pg;
+static struct { float x, y, vx, vy; int ms; uint32_t col; } spark[SPARKS];
+static struct { int16_t x, y; } trail[PONG_BALLS][TRAIL];     /* newest first; x = -999: none */
+static struct { int x, y, h, look; } pad_was[2];
+static int trail_ms, call_ms, orb_was;
 
-static int pad_x(int p) { return p ? 1280 - 40 - PW : 40; }
-static void ball_dirty(void) { dirty((int)bx - 1, (int)by - 1, BALL + 3, BALL + 3); }
-static void pong_serve(int toward)
+static void circle_dirty(int x, int y, int r) { dirty(x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3); }
+
+static void burst(float x, float y, int n, float speed, uint32_t col)
 {
-    ball_dirty();
-    bx = (1280 - BALL) / 2;
-    by = 120 + rnd(720 - 240);
-    vx = toward ? 0.45f : -0.45f;
-    vy = (rnd(61) - 30) / 100.0f;
-    serve_ms = 900;
-    ball_dirty();
+    for (int i = 0; i < SPARKS && n; i++) {
+        if (spark[i].ms > 0) continue;
+        spark[i].x = x;
+        spark[i].y = y;
+        spark[i].vx = (rnd(201) - 100) / 100.0f * speed;
+        spark[i].vy = (rnd(201) - 100) / 100.0f * speed;
+        spark[i].ms = 250 + rnd(350);
+        spark[i].col = col;
+        n--;
+    }
 }
+static void call_out(const char *s, uint32_t col, int ms)
+{
+    lv_obj_set_style_text_color(lbl_mid, lv_color_hex(col), 0);
+    put(lbl_mid, s);
+    call_ms = ms;
+}
+
+static int pong_look(int p)          /* what changes a paddle's picture, besides where it is */
+{
+    const ppad_t *d = &pg.p[p];
+    return (d->swing > 0) | (d->ice > 0) << 1 | d->shield << 2;
+}
+static int pong_px(int p) { int k = pg.p[p].swing > 0 ? LUNGE : 0; return p ? PONG_W - PONG_FACE - k : PONG_FACE - PONG_PW + k; }
+static void pong_moving_dirty(void)
+{
+    for (int i = 0; i < PONG_BALLS; i++) {
+        if (pg.b[i].on) circle_dirty((int)pg.b[i].x, (int)pg.b[i].y, PONG_R);
+        for (int k = 0; k < TRAIL; k++)
+            if (trail[i][k].x != -999) circle_dirty(trail[i][k].x, trail[i][k].y, PONG_R);
+    }
+    for (int i = 0; i < SPARKS; i++)
+        if (spark[i].ms > 0) dirty((int)spark[i].x - 5, (int)spark[i].y - 5, 11, 11);
+}
+
 static void pong_start(void)
 {
-    pts[0] = pts[1] = 0;
-    pad_y[0] = pad_y[1] = (720 - PH) / 2;
-    pong_serve(rnd(2));
+    pong_init(&pg, np == 1, seed);
+    memset(spark, 0, sizeof spark);
+    memset(pad_was, 0, sizeof pad_was);
+    for (int i = 0; i < PONG_BALLS; i++) for (int k = 0; k < TRAIL; k++) trail[i][k].x = -999;
+    call_ms = 0;
+    orb_was = -1;
+    put(lbl_mid, "");
 }
+
+static void pong_show_events(void)
+{
+    static const char *ORB_SAY[N_ORBS] = { "MULTIBALL!", "BIG PADDLE!", "SHIELD!", "FREEZE!" };
+    for (int i = 0; i < pg.n_ev; i++) {
+        int p = pg.ev[i].p;
+        float x = pg.ev[i].x, y = pg.ev[i].y;
+        switch (pg.ev[i].type) {
+        case PE_HIT:
+            burst(x, y, 4, 0.25f, P_COL[p]);
+            pads_rumble(p, 25, 60);
+            break;
+        case PE_SMASH:
+            burst(x, y, 16, 0.6f, 0xFFD200);
+            pads_rumble(p, 100, 160);
+            call_out("SMASH!", P_COL[p], 600);
+            break;
+        case PE_SAVE:
+            burst(x, y, 10, 0.4f, C_WHITE);
+            pads_rumble(p, 60, 120);
+            call_out("WHAT A SAVE!", P_COL[p], 900);
+            break;
+        case PE_ORB:
+            burst(x, y, 16, 0.4f, ORB_COL[(orb_was + N_ORBS) % N_ORBS]);
+            call_out(ORB_SAY[(orb_was + N_ORBS) % N_ORBS], P_COL[p], 1100);
+            pads_rumble(p, 50, 200);
+            break;
+        case PE_BLOCK:
+            burst(x, y, 12, 0.4f, 0xFFD200);
+            call_out("BLOCKED!", P_COL[p], 900);
+            break;
+        case PE_GOAL:
+            burst(x, y, 30, 0.7f, P_COL[p]);
+            pads_rumble(!p, 100, 350);
+            break;
+        }
+    }
+}
+
 static int pong_play(int dt)
 {
-    for (int p = 0; p < 2; p++) {
-        float want = 0;
-        if (p < np) {
-            unsigned h = pads_held(p);
-            pads_taps(p);
-            want = (h & P_UP ? -0.8f : h & P_DOWN ? 0.8f : 0) * dt;
-        } else {                                     /* the Pi plays, a little too slowly to be perfect */
-            float off = by + BALL / 2 - (pad_y[p] + PH / 2);
-            if (vx > 0 && (off > 20 || off < -20)) want = (off > 0 ? 0.38f : -0.38f) * dt;
-        }
-        int was = (int)pad_y[p];
-        pad_y[p] = LV_CLAMP(8, pad_y[p] + want, 720 - 8 - PH);
-        int now = (int)pad_y[p];
-        if (now != was) dirty(pad_x(p), LV_MIN(was, now), PW, PH + LV_ABS(now - was));
-    }
-    if ((serve_ms -= dt) > 0) return 0;
+    unsigned h[2] = { pads_held(0), pads_held(1) }, t[2] = { pads_taps(0), pads_taps(1) };
+    int goals = pg.p[0].pts + pg.p[1].pts;
+    orb_was = pg.orb;
+    float ox = pg.ox, oy = pg.oy;
+    pong_moving_dirty();
 
-    ball_dirty();
-    float ox = bx;
-    bx += vx * dt;
-    by += vy * dt;
-    if (by < 0)          { by = 0;          vy = -vy; }
-    if (by > 720 - BALL) { by = 720 - BALL; vy = -vy; }
-    int p = vx > 0;
-    /* Did the leading edge cross the paddle's face in this step? */
-    float face = p ? pad_x(1) - BALL : pad_x(0) + PW;
-    if ((p ? ox <= face && bx >= face : ox >= face && bx <= face) &&
-        by + BALL > pad_y[p] && by < pad_y[p] + PH) {
-        float hit = (by + BALL / 2 - pad_y[p] - PH / 2) / (PH / 2);      /* -1 .. 1 along it */
-        float v = LV_MIN(LV_ABS(vx) * 1.07f, 1.1f);
-        bx = face;
-        vx = p ? -v : v;
-        vy = hit * v * 0.8f;
+    int over = pong_step(&pg, h, t, dt);
+    pong_show_events();
+
+    if ((trail_ms += dt) >= 16) {
+        trail_ms = 0;
+        for (int i = 0; i < PONG_BALLS; i++) {
+            memmove(&trail[i][1], &trail[i][0], sizeof trail[i] - sizeof trail[i][0]);
+            int show = pg.b[i].on && pg.serve_ms <= 0;
+            trail[i][0].x = show ? (int)pg.b[i].x : -999;
+            trail[i][0].y = (int)pg.b[i].y;
+        }
     }
-    ball_dirty();
-    if (bx < -BALL || bx > 1280) {
-        int winner = bx < 0;
-        if (++pts[winner] >= PONG_TO) return 1;
-        pong_serve(!winner);
+    for (int i = 0; i < SPARKS; i++) {
+        if (spark[i].ms <= 0) continue;
+        spark[i].ms -= dt;
+        spark[i].x += spark[i].vx * dt;
+        spark[i].y += spark[i].vy * dt;
+        spark[i].vy += 0.0012f * dt;
     }
-    return 0;
+    pong_moving_dirty();
+    if (pg.orb != orb_was) {
+        circle_dirty((int)ox, (int)oy, PONG_ORB_R);
+        circle_dirty((int)pg.ox, (int)pg.oy, PONG_ORB_R);
+    }
+    for (int p = 0; p < 2; p++) {
+        int x = pong_px(p), y = (int)pg.p[p].y, ph = (int)pg.p[p].h, look = pong_look(p);
+        if (x != pad_was[p].x || y != pad_was[p].y || ph != pad_was[p].h || look != pad_was[p].look) {
+            dirty(pad_was[p].x, pad_was[p].y, PONG_PW, pad_was[p].h);
+            dirty(x, y, PONG_PW, ph);
+            if ((look ^ pad_was[p].look) & 4) dirty(p ? PONG_W - 16 : 0, 0, 16, PONG_H);
+        }
+        pad_was[p].x = x; pad_was[p].y = y; pad_was[p].h = ph; pad_was[p].look = look;
+    }
+
+    /* The middle: a call for a moment, else match point, else a long rally. */
+    if (goals != pg.p[0].pts + pg.p[1].pts) call_ms = 0;
+    if ((call_ms -= dt) <= 0) {
+        int mp = pong_match_point(&pg);
+        char s[24] = "";
+        if (pg.rally >= 5) snprintf(s, sizeof s, "RALLY %d", pg.rally);
+        else if (mp >= 0) snprintf(s, sizeof s, "MATCH POINT");
+        if (strcmp(s, lv_label_get_text(lbl_mid))) call_out(s, pg.rally < 5 && mp >= 0 ? P_COL[mp] : C_WHITE, 0);
+        call_ms = 0;
+    }
+    return over;
+}
+
+static uint32_t fade(uint32_t c, int k, int of)
+{
+    return (c >> 16 & 255) * k / of << 16 | (c >> 8 & 255) * k / of << 8 | (c & 255) * k / of;
+}
+static void orb_draw(lv_draw_ctx_t *dc)
+{
+    int x = (int)pg.ox, y = (int)pg.oy, r = PONG_ORB_R;
+    uint32_t c = ORB_COL[pg.orb];
+    rect(dc, x - r, y - r, 2 * r, 2 * r, c, LV_RADIUS_CIRCLE);
+    rect(dc, x - r + 5, y - r + 5, 2 * r - 10, 2 * r - 10, 0x101010, LV_RADIUS_CIRCLE);
+    switch (pg.orb) {
+    case ORB_MULTI:                                  /* three balls */
+        rect(dc, x - 6, y - 18, 13, 13, c, LV_RADIUS_CIRCLE);
+        rect(dc, x - 17, y + 2, 13, 13, c, LV_RADIUS_CIRCLE);
+        rect(dc, x + 5, y + 2, 13, 13, c, LV_RADIUS_CIRCLE);
+        break;
+    case ORB_BIG:    rect(dc, x - 5, y - 20, 10, 40, c, 5); break;       /* a paddle */
+    case ORB_SHIELD:                                 /* a wall, and a ball kept out */
+        rect(dc, x + 8, y - 17, 5, 34, c, 0);
+        rect(dc, x - 16, y - 7, 14, 14, c, LV_RADIUS_CIRCLE);
+        break;
+    default:                                         /* pause bars: they stop */
+        rect(dc, x - 13, y - 14, 9, 28, c, 2);
+        rect(dc, x + 4, y - 14, 9, 28, c, 2);
+    }
 }
 static void pong_draw(lv_draw_ctx_t *dc)
 {
     for (int y = 12; y < 720; y += 48) rect(dc, 636, y, 8, 24, 0x303030, 0);
-    for (int p = 0; p < 2; p++) rect(dc, pad_x(p), (int)pad_y[p], PW, PH, P_COL[p], 12);
-    rect(dc, (int)bx, (int)by, BALL, BALL, C_WHITE, LV_RADIUS_CIRCLE);
+    if (pg.orb >= 0) orb_draw(dc);
+    for (int p = 0; p < 2; p++) {
+        const ppad_t *d = &pg.p[p];
+        if (d->shield) rect(dc, p ? PONG_W - 12 : 4, 0, 8, PONG_H, 0xFFD200, 0);
+        rect(dc, pong_px(p), (int)d->y, PONG_PW, (int)d->h, d->ice > 0 ? 0x9FE8FF : d->swing > 0 ? C_WHITE : P_COL[p], 12);
+    }
+    for (int i = 0; i < PONG_BALLS; i++) {
+        const pball_t *b = &pg.b[i];
+        uint32_t c = b->last < 0 ? C_WHITE : P_COL[b->last];
+        for (int k = TRAIL - 1; k > 0; k--) {
+            int r = PONG_R * (TRAIL - k) / TRAIL;
+            if (trail[i][k].x != -999)
+                rect(dc, trail[i][k].x - r, trail[i][k].y - r, 2 * r, 2 * r, fade(b->smash ? 0xFFD200 : c, TRAIL - k, TRAIL + 3), LV_RADIUS_CIRCLE);
+        }
+        if (b->on) rect(dc, (int)b->x - PONG_R, (int)b->y - PONG_R, 2 * PONG_R, 2 * PONG_R, b->smash ? 0xFFD200 : C_WHITE, LV_RADIUS_CIRCLE);
+    }
+    for (int i = 0; i < SPARKS; i++)
+        if (spark[i].ms > 0) rect(dc, (int)spark[i].x - 4, (int)spark[i].y - 4, 8, 8, spark[i].col, 0);
+}
+
+/* --- leaderboard ------------------------------------------------------
+ * scores.csv, next to cat_log.csv. After a game whoever makes the top 8 signs
+ * it, both players at once, each with their own controller (or by touch). */
+#define ROWS       8
+#define NAME_MAX_  12
+#define NAMES      4                 /* offered to pick from, newest first */
+#define SCORES_MAX 2000              /* ponytail: past this the oldest are not loaded; the file keeps them */
+#define KEYS       32
+#define KEY_W      72
+#define KEY_H      76
+static const char *GKEY[N_GAMES] = { "snake", "tetris", "pong" }, *GNAME[N_GAMES] = { "SNAKE", "TETRIS", "PONG" };
+static const char *KEY[KEYS] = { "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W",
+    "X","Y","Z","\xC3\x85","\xC3\x84","\xC3\x96", "_", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK };
+enum { K_SPACE = 29, K_DEL, K_OK };
+static score_t scores[SCORES_MAX], top[ROWS];
+static int     n_scores, n_top, board_game, from_menu, winner;
+static char    names[NAMES][24], last_name[PADS][24];
+static int     n_names;
+static enum { S_NONE, S_PICK, S_TYPE, S_DONE, S_SKIP } step[PADS];
+static struct { int sel, rep; unsigned held; long pts; char name[24]; } sg[PADS];
+
+static void scores_load(void)
+{
+    static int loaded;
+    char line[160];
+    FILE *f;
+    if (loaded++ || !(f = fopen("scores.csv", "r"))) return;
+    while (fgets(line, sizeof line, f)) {
+        if (n_scores == SCORES_MAX) memmove(scores, scores + 1, --n_scores * sizeof *scores);
+        n_scores += score_parse(line, &scores[n_scores]);
+    }
+    fclose(f);
+}
+static void score_save(const score_t *s)
+{
+    char line[160];
+    score_line(line, sizeof line, s);
+    if (n_scores == SCORES_MAX) memmove(scores, scores + 1, --n_scores * sizeof *scores);
+    scores[n_scores++] = *s;
+    FILE *f = fopen("scores.csv", "a");
+    if (!f || fputs(line, f) < 0 || fflush(f) || fsync(fileno(f))) perror("scores.csv");
+    if (f) fclose(f);
+}
+
+static int sign_x(int p) { return step[!p] == S_NONE ? 340 : p ? 660 : 20; }     /* 600 wide, or centred if alone */
+static int sign_rows(void) { return n_names + 2; }           /* the names, New name, Don't sign */
+
+static void sign_dirty(int p) { dirty(sign_x(p), 0, 600, 720); }
+static void sel_dirty(int p)
+{
+    int x = sign_x(p), i = sg[p].sel;
+    if (step[p] == S_TYPE) dirty(x + 12 + i % 8 * KEY_W, 270 + i / 8 * KEY_H, KEY_W, KEY_H);
+    else dirty(x, 160 + i * 84, 600, 74);
+}
+static void sign_type(int p) { step[p] = S_TYPE; sg[p].sel = 0; sg[p].name[0] = 0; sign_dirty(p); }
+static void sign_pick(int p)
+{
+    step[p] = S_PICK;
+    sg[p].sel = 0;
+    for (int i = 0; i < n_names; i++) if (!strcasecmp(names[i], last_name[p])) sg[p].sel = i;
+    sign_dirty(p);
+}
+static void sign_done(int p)
+{
+    size_t l = strlen(sg[p].name);
+    if (l && sg[p].name[l - 1] == ' ') sg[p].name[l - 1] = 0;
+    if (!sg[p].name[0]) return;
+    strcpy(last_name[p], sg[p].name);
+    step[p] = S_DONE;
+    sign_dirty(p);
+}
+static void sign_del(int p)
+{
+    if (!sg[p].name[0]) { sign_pick(p); return; }
+    name_del(sg[p].name);
+    dirty(sign_x(p), 160, 600, 84);
+}
+static void sign_press(int p)
+{
+    int i = sg[p].sel;
+    if (step[p] == S_PICK) {
+        if (i < n_names) { strcpy(sg[p].name, names[i]); sign_done(p); }
+        else if (i == n_names) sign_type(p);
+        else { step[p] = S_SKIP; sign_dirty(p); }
+    } else if (step[p] == S_TYPE) {
+        if (i == K_OK) sign_done(p);
+        else if (i == K_DEL) sign_del(p);
+        else { name_add(sg[p].name, i == K_SPACE ? " " : KEY[i], NAME_MAX_); dirty(sign_x(p), 160, 600, 84); }
+    }
+}
+static void sign_move(int p, unsigned b)
+{
+    int i = sg[p].sel;
+    sel_dirty(p);
+    if (step[p] == S_PICK) {
+        int n = sign_rows();
+        i = (i + (b & P_DOWN ? 1 : b & P_UP ? n - 1 : 0)) % n;
+    } else {
+        int c = i % 8, r = i / 8;
+        c = (c + (b & P_RIGHT ? 1 : b & P_LEFT ? 7 : 0)) % 8;
+        r = (r + (b & P_DOWN ? 1 : b & P_UP ? 3 : 0)) % 4;
+        i = r * 8 + c;
+    }
+    sg[p].sel = i;
+    sel_dirty(p);
+}
+
+/* Who won, in words, for the board: needs both names, so it waits for both. */
+static void sign_store(void)
+{
+    for (int p = 0; p < PADS; p++) {
+        if (step[p] != S_DONE) continue;
+        score_t s = { .pts = sg[p].pts };
+        time_t now = time(NULL);
+        struct tm t = *localtime(&now);
+        strftime(s.when, sizeof s.when, "%Y-%m-%dT%H:%M", &t);
+        strcpy(s.game, GKEY[game]);
+        strcpy(s.name, sg[p].name);
+        if (np == 2 || game == G_PONG) {
+            char other[24];
+            if (np == 1) strcpy(other, "the Pi");
+            else if (step[!p] == S_DONE) strcpy(other, sg[!p].name);
+            else snprintf(other, sizeof other, "Player %d", !p + 1);
+            int k = snprintf(s.note, sizeof s.note, "%s %s", winner < 0 ? "drew with" : winner == p ? "beat" : "lost to", other);
+            if (game == G_PONG && k < (int)sizeof s.note) snprintf(s.note + k, sizeof s.note - k, " %d-%d", pg.p[p].pts, pg.p[!p].pts);
+        }
+        score_save(&s);
+    }
+    for (int p = 0; p < PADS; p++) step[p] = S_NONE;
+}
+
+static void board_open(int which)
+{
+    board_game = which;
+    n_top = score_board(scores, n_scores, GKEY[which], top, ROWS);
+    lv_obj_invalidate(arena);
+}
+
+/* Would this score make the board? */
+static int makes_board(int which, long pts)
+{
+    score_t b[ROWS];
+    int n = score_board(scores, n_scores, GKEY[which], b, ROWS);
+    return pts > 0 && (n < ROWS || pts > b[ROWS - 1].pts);
+}
+
+static void sign_draw(lv_draw_ctx_t *dc)
+{
+    rect(dc, 0, 0, 1280, 720, 0x000000, 0);
+    for (int p = 0; p < PADS; p++) {
+        if (step[p] == S_NONE) continue;
+        int x = sign_x(p);
+        char s[64];
+        snprintf(s, sizeof s, "%ld POINTS", sg[p].pts);
+        label(dc, x, 32, 600, s, &gb_num48, P_COL[p], LV_TEXT_ALIGN_CENTER);
+        label(dc, x, 96, 600, step[p] == S_PICK ? "You made the leaderboard! Who are you?" : step[p] == S_TYPE ? "Type your name" : "",
+              &gb_r24, C_WHITE, LV_TEXT_ALIGN_CENTER);
+        if (step[p] == S_PICK) {
+            for (int i = 0; i < sign_rows(); i++) {
+                int on = i == sg[p].sel;
+                rect(dc, x, 160 + i * 84, 600, 74, on ? P_COL[p] : 0x303030, 20);
+                label(dc, x + 28, 178 + i * 84, 544, i < n_names ? names[i] : i == n_names ? "New name" : "Don't sign",
+                      &gb_b32, on ? 0x191A1D : i < n_names ? C_WHITE : 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+            }
+        } else if (step[p] == S_TYPE) {
+            rect(dc, x + 12, 164, 576, 76, 0x303030, 20);
+            snprintf(s, sizeof s, "%s_", sg[p].name);
+            label(dc, x + 12, 182, 576, s, &gb_b32, C_WHITE, LV_TEXT_ALIGN_CENTER);
+            for (int i = 0; i < KEYS; i++) {
+                int on = i == sg[p].sel, kx = x + 12 + i % 8 * KEY_W, ky = 270 + i / 8 * KEY_H;
+                rect(dc, kx + 3, ky + 3, KEY_W - 6, KEY_H - 6, on ? P_COL[p] : 0x303030, 14);
+                label(dc, kx, ky + 18, KEY_W, KEY[i], &gb_b32, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
+            }
+            label(dc, x, 600, 600, "Shoulder button: delete     Start: done", &gb_r24, C_GREY, LV_TEXT_ALIGN_CENTER);
+        } else {
+            label(dc, x, 300, 600, step[p] == S_DONE ? sg[p].name : "Not signed", &gb_b32, C_WHITE, LV_TEXT_ALIGN_CENTER);
+            label(dc, x, 350, 600, "Waiting for the other player", &gb_r24, C_GREY, LV_TEXT_ALIGN_CENTER);
+        }
+    }
+}
+
+#define TAB_X(i) (744 + (i) * 168)
+static void board_draw(lv_draw_ctx_t *dc)
+{
+    static const char *MON[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    char s[64], now[17];
+    time_t t = time(NULL);
+    strftime(now, sizeof now, "%Y-%m-%d", localtime(&t));
+    rect(dc, 0, 0, 1280, 720, 0x000000, 0);
+    label(dc, 48, 34, 600, "LEADERBOARD", &gb_num48, C_WHITE, LV_TEXT_ALIGN_LEFT);
+    for (int i = 0; i < N_GAMES; i++) {
+        int on = i == board_game;
+        rect(dc, TAB_X(i), 28, 156, 60, on ? C_P1 : 0x303030, 30);
+        label(dc, TAB_X(i), 34, 156, GNAME[i], &gb_num48, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
+    }
+    if (!n_top) label(dc, 0, 320, 1280, "Nobody yet. Play a game and be the first.", &gb_b32, C_GREY, LV_TEXT_ALIGN_CENTER);
+    for (int i = 0; i < n_top; i++) {
+        const score_t *r = &top[i];
+        static const uint32_t MEDAL[3] = { 0xFFD200, 0xC8CCD0, 0xD08A4E };
+        int y = 116 + i * 60, mo = 0, d = 0, yr = 0, fresh = r >= top && !from_menu &&
+            (!strcasecmp(r->name, last_name[0]) || !strcasecmp(r->name, last_name[1])) && !strncmp(r->when, now, 10);
+        rect(dc, 32, y, 1216, 54, fresh ? 0x3A3C3A : 0x1C1C1C, 14);
+        snprintf(s, sizeof s, "%d", i + 1);
+        label(dc, 48, y + 4, 60, s, &gb_num48, i < 3 ? MEDAL[i] : C_GREY, LV_TEXT_ALIGN_CENTER);
+        label(dc, 128, y + 8, 330, r->name, &gb_b32, C_WHITE, LV_TEXT_ALIGN_LEFT);
+        snprintf(s, sizeof s, "%ld", r->pts);
+        label(dc, 440, y + 4, 180, s, &gb_num48, i < 3 ? MEDAL[i] : C_WHITE, LV_TEXT_ALIGN_RIGHT);
+        label(dc, 660, y + 13, 350, r->note, &gb_r24, 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+        sscanf(r->when, "%d-%d-%dT", &yr, &mo, &d);
+        snprintf(s, sizeof s, "%d %s %d, %s", d, MON[LV_CLAMP(1, mo, 12) - 1], yr, r->when + 11);
+        label(dc, 960, y + 13, 270, s, &gb_r24, 0xB8BAB8, LV_TEXT_ALIGN_RIGHT);
+    }
 }
 
 /* --- shared --------------------------------------------------------- */
 static void draw_cb(lv_event_t *e)
 {
     lv_draw_ctx_t *dc = lv_event_get_draw_ctx(e);
+    if (state == SIGN) { sign_draw(dc); return; }
+    if (state == BOARD) { board_draw(dc); return; }
     if (game == G_SNAKE) snake_draw(dc);
     else if (game == G_TETRIS) tetris_draw(dc);
     else pong_draw(dc);
@@ -386,12 +752,7 @@ static void draw_cb(lv_event_t *e)
 
 static int score(int p)
 {
-    return game == G_SNAKE ? sn[p].score : game == G_TETRIS ? (int)tg[p].score : pts[p];
-}
-/* Labels redraw when set, so only set them when the text differs. */
-static void put(lv_obj_t *l, const char *s)
-{
-    if (strcmp(lv_label_get_text(l), s)) lv_label_set_text(l, s);
+    return game == G_SNAKE ? sn[p].score : game == G_TETRIS ? (int)tg[p].score : pg.p[p].pts;
 }
 static void scores_show(void)
 {
@@ -448,10 +809,87 @@ static void pause_game(const char *why)
     set_state(PAUSED);
     panel_open("PAUSED", C_WHITE, why, "Continue");
 }
+/* The result, then the signing if anybody made the board, then the board. */
+static void to_board(void)
+{
+    sign_store();
+    panel_close();
+    state = BOARD;
+    state_ms = 0;
+    lv_obj_add_flag(lbl_mid, LV_OBJ_FLAG_HIDDEN);
+    for (int p = 0; p < 2; p++) lv_obj_add_flag(lbl_score[p], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *l;
+    panel = box(arena, 340, 618, 600, 84, 0x000000, 0);
+    vac_button(panel, from_menu ? 170 : 32, 0, 260, 84, C_P1, from_menu ? "Back" : "Play again", again_cb, 0, &l);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x191A1D), 0);
+    if (!from_menu) {
+        vac_button(panel, 308, 0, 260, 84, 0x4A4C4A, "Games menu", menu_cb, 0, &l);
+        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
+    }
+    board_open(game);
+}
+static void to_sign(void)
+{
+    int any = 0;
+    n_names = score_names(scores, n_scores, names, NAMES);
+    for (int p = 0; p < PADS; p++) {
+        sg[p].pts = game == G_PONG ? pg.p[p].score : score(p);
+        sg[p].held = ~0u;
+        any |= (step[p] = p < np && makes_board(game, sg[p].pts) ? S_PICK : S_NONE) != S_NONE;
+    }
+    if (!any) { to_board(); return; }
+    panel_close();
+    set_state(SIGN);
+    lv_obj_add_flag(lbl_mid, LV_OBJ_FLAG_HIDDEN);
+    for (int p = 0; p < PADS; p++) {
+        lv_obj_add_flag(lbl_score[p], LV_OBJ_FLAG_HIDDEN);
+        pads_taps(p);
+        if (step[p] == S_NONE) continue;
+        if (n_names) sign_pick(p); else sign_type(p);
+    }
+    lv_obj_invalidate(arena);
+}
+static void sign_tick(int dt)
+{
+    for (int p = 0; p < PADS; p++) {
+        unsigned h = pads_held(p), t = pads_taps(p), dir = P_LEFT | P_RIGHT | P_UP | P_DOWN;
+        if (step[p] != S_PICK && step[p] != S_TYPE) continue;
+        if (np == 2 && !pads_connected(p)) { step[p] = S_SKIP; sign_dirty(p); continue; }
+        if (h != sg[p].held) { sg[p].held = h; sg[p].rep = 400; }
+        else if ((h & dir) && (sg[p].rep -= dt) <= 0) { sg[p].rep = 110; t |= h & dir; }
+        if (t & dir) sign_move(p, t);
+        if (t & P_A) sign_press(p);
+        else if (step[p] == S_TYPE && (t & P_DROP)) sign_del(p);
+        else if (step[p] == S_TYPE && (t & P_START)) sign_done(p);
+    }
+    for (int p = 0; p < PADS; p++) if (step[p] == S_PICK || step[p] == S_TYPE) return;
+    to_board();
+}
+static void sign_tap(int x, int y)
+{
+    for (int p = 0; p < PADS; p++) {
+        int c = x - sign_x(p), i = -1;
+        if (c < 0 || c >= 600) continue;
+        if (step[p] == S_PICK && y >= 160 && (y - 160) / 84 < sign_rows()) i = (y - 160) / 84;
+        if (step[p] == S_TYPE && y >= 270 && y < 270 + 4 * KEY_H && c >= 12 && c < 12 + 8 * KEY_W)
+            i = (y - 270) / KEY_H * 8 + (c - 12) / KEY_W;
+        if (i < 0) continue;
+        sel_dirty(p);
+        sg[p].sel = i;
+        sel_dirty(p);
+        sign_press(p);
+    }
+}
+
 static void again_cb(lv_event_t *e)
 {
     (void)e;
-    if (state == OVER) { round_start(); return; }
+    if (state == OVER) { to_sign(); return; }
+    if (state == BOARD) {
+        if (from_menu) games_stop();
+        else games_start(lv_obj_get_parent(arena), game);    /* a second player may have joined */
+        return;
+    }
     panel_close();
     for (int p = 0; p < PADS; p++) pads_taps(p);
     set_state(COUNT);
@@ -460,34 +898,47 @@ static void round_over(void)
 {
     char title[24], sub[64] = "";
     int w = -1;                                      /* -1 = draw */
+    score_t b;
     scores_show();
     if (np == 2 || game == G_PONG) {
         int a = score(0), b = score(1);
         if (game == G_TETRIS) { a = !tg[0].game_over; b = !tg[1].game_over; }   /* last one standing */
         if (a != b) w = b > a;
-        snprintf(sub, sizeof sub, "%d - %d", score(0), score(1));
+        if (game == G_PONG) snprintf(sub, sizeof sub, "%d - %d     Longest rally %d", score(0), score(1), pg.best_rally);
+        else snprintf(sub, sizeof sub, "%d - %d", score(0), score(1));
         if (w < 0) snprintf(title, sizeof title, "IT'S A DRAW");
         else if (w >= np) snprintf(title, sizeof title, "THE PI WINS");
         else snprintf(title, sizeof title, np == 1 ? "YOU WIN" : "PLAYER %d WINS", w + 1);
     } else {
-        int s = score(0), record = s > best[game];
-        if (record) best[game] = s;
+        int s = score(0);
         snprintf(title, sizeof title, "%d POINTS", s);
-        snprintf(sub, sizeof sub, record ? "Best so far tonight" : "Best so far: %d", best[game]);
+        if (!score_board(scores, n_scores, GKEY[game], &b, 1)) strcpy(sub, "The first score on the board");
+        else if (s > b.pts) strcpy(sub, "A new record!");
+        else snprintf(sub, sizeof sub, "To beat: %ld by %s", b.pts, b.name);
     }
+    winner = w;
+    if (game == G_PONG) put(lbl_mid, "");
     set_state(OVER);
-    panel_open(title, w < 0 ? C_WHITE : P_COL[w], sub, "Play again");
+    int sign = 0;
+    for (int p = 0; p < np; p++) sign |= makes_board(game, game == G_PONG ? pg.p[p].score : score(p));
+    panel_open(title, w < 0 ? C_WHITE : P_COL[w], sub, sign ? "Sign the board" : "Leaderboard");
 }
 
 static void tap_cb(lv_event_t *e)
 {
+    lv_point_t at;
     (void)e;
+    lv_indev_get_point(lv_indev_get_act(), &at);
+    if (state == SIGN) sign_tap(at.x, at.y);
+    for (int i = 0; state == BOARD && i < N_GAMES; i++)
+        if (at.y < 104 && at.x >= TAB_X(i) && at.x < TAB_X(i) + 156) board_open(i);
     if (state == PLAY || state == COUNT) pause_game("Start on the controller also pauses");
 }
 
-void games_start(lv_obj_t *parent, int which)
+static void open_arena(lv_obj_t *parent, int which)
 {
     games_stop();
+    scores_load();
     game = which;
     pads_pack();
     np = pads_connected(0) && pads_connected(1) ? 2 : 1;
@@ -507,16 +958,28 @@ void games_start(lv_obj_t *parent, int which)
         text(arena, next_x(p), TY + 136, "Score", &gb_r24, C_GREY);
     }
     lbl_mid = text(arena, 0, 0, "", &gb_num48, C_WHITE);
-    lv_obj_align(lbl_mid, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_align(lbl_mid, LV_ALIGN_TOP_MID, 0, pong ? 160 : 24);
     lbl_count = text(arena, 0, 0, "", &gb_num120, C_WHITE);
     lv_obj_align(lbl_count, LV_ALIGN_CENTER, 0, 0);
     last_tick = lv_tick_get();
+}
+void games_start(lv_obj_t *parent, int which)
+{
+    open_arena(parent, which);
+    from_menu = 0;
     round_start();
+}
+void games_board(lv_obj_t *parent, int which)
+{
+    open_arena(parent, which);
+    from_menu = 1;
+    to_board();
 }
 
 void games_stop(void)
 {
     if (!arena) return;
+    if (state == SIGN) sign_store();                 /* left early: keep what was signed */
     lv_obj_del_async(arena);                         /* often called from its own button */
     lv_obj_add_flag(arena, LV_OBJ_FLAG_HIDDEN);
     arena = panel = NULL;
@@ -533,6 +996,15 @@ void games_tick(void)
     dt = LV_MIN(dt, 40);                             /* a slow frame slows the game, not skips it */
     state_ms += dt;
 
+    if (state == SIGN) { sign_tick(dt); return; }
+    if (state == BOARD) {
+        unsigned t = pads_taps(0) | pads_taps(1);
+        if (state_ms < 600) return;
+        if (t & (P_LEFT | P_RIGHT)) board_open((board_game + (t & P_LEFT ? N_GAMES - 1 : 1)) % N_GAMES);
+        if (t & P_MENU) games_stop();
+        else if (t & (P_START | P_A)) again_cb(NULL);
+        return;
+    }
     if (state == PAUSED || state == OVER) {
         unsigned t = pads_taps(0) | pads_taps(1);
         if (state == OVER && state_ms < 1000) return;            /* still mashing buttons */

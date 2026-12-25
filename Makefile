@@ -48,5 +48,6 @@ test:
 	@$(CC) -Wall -Wextra -I. -o /tmp/sched_test tests/test_sched.c && /tmp/sched_test
 	@$(CC) -Wall -Wextra -I. -o /tmp/touch_test tests/test_touch.c && /tmp/touch_test
 	@$(CC) -Wall -Wextra -I. -o /tmp/snow_test tests/test_snow.c -lm && /tmp/snow_test
+	@$(CC) -Wall -Wextra -I. -o /tmp/games_test tests/test_games.c src/pong_core.c -lm && /tmp/games_test
 
 .PHONY: clean test

@@ -305,10 +305,26 @@ reconnects it. `scripts/pair-pads.sh` does the same from a shell.
 A or Start opens the games from any screen, Start pauses, Select leaves.
 A due dose still shows during a game, once a minute.
 
+**Pong** is first to 7, two clear, 11 at most. Every return is faster than the
+last. Press any button as the ball arrives to *smash* it, move as you hit to
+curve it, and send the ball through an orb for three balls, a big paddle, a
+shield, or to freeze the other side. Alone, you play the Pi, which tries
+harder as it falls behind.
+
+![Leaderboard](docs/leaderboard.png)
+
+After a game whoever makes the top 8 signs the **leaderboard**: pick a name
+from last time or type a new one, both players at once. It keeps the date and
+who beat whom. *Games > Leaderboard* (or Down on a controller) shows it. It is
+a plain file, `scores.csv`, one line per signed game: delete a line to remove
+it, then restart. The hourly backup does not include it.
+
 - `src/pads.c` reads the controllers through evdev. The first to connect is
   player 1.
 - `src/games.c` holds the games. Each step redraws only the cells that
   changed; a full redraw every step would be far too slow here.
+- `src/pong_core.c` is Pong's rules and `src/scores.h` the leaderboard's file.
+  Neither knows about LVGL, so `make test` plays 300 matches.
 - `src/tetris_engine.c` is the Dual Pro remote's, unchanged.
 
 ## How it works

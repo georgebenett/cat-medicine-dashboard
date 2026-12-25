@@ -2431,6 +2431,8 @@ static void game_go(int i)
 }
 static void game_cb(lv_event_t *e) { game_go((int)(intptr_t)lv_event_get_user_data(e)); }
 
+static void board_cb(lv_event_t *e) { (void)e; games_board(lv_scr_act(), game_pick); }
+
 static void pair_cb(lv_event_t *e)
 {
     (void)e;
@@ -2448,17 +2450,19 @@ static void build_games(lv_obj_t *s)
     static const uint32_t pc[PADS] = { C_P1, C_P2 };
     for (int p = 0; p < PADS; p++) {
         pad_dot[p] = dot(bar, 18, pc[p]);
-        lv_obj_align(pad_dot[p], LV_ALIGN_LEFT_MID, 330 + p * 270, 0);
+        lv_obj_align(pad_dot[p], LV_ALIGN_LEFT_MID, 176 + p * 220, 0);
         lbl_pad[p] = text(bar, 0, 0, "", &gb_r24, C_TEXT);
-        lv_obj_align(lbl_pad[p], LV_ALIGN_LEFT_MID, 360 + p * 270, 0);
+        lv_obj_align(lbl_pad[p], LV_ALIGN_LEFT_MID, 204 + p * 220, 0);
     }
-    lv_obj_align(vac_button(bar, 0, 0, 290, 72, C_BORDER_ST, "", pair_cb, 0, &lbl_pair),
+    lv_obj_align(vac_button(bar, 0, 0, 250, 72, C_BORDER_ST, "", pair_cb, 0, &lbl_pair),
                  LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_obj_align(vac_button(bar, 0, 0, 230, 72, C_BORDER_ST, "Leaderboard", board_cb, 0, NULL),
+                 LV_ALIGN_RIGHT_MID, -274, 0);
 
     static const struct { const char *name, *how; } G[N_GAMES] = {
         { "Snake",  "Most apples in 2 minutes wins. Crashing costs you two." },
         { "Tetris", "Any button turns, shoulder buttons drop." },
-        { "Pong",   "Up and down. First to 7. Alone, you play the Pi." },
+        { "Pong",   "Press any button as the ball arrives to smash it. First to 7." },
     };
     /* A still from each game: which card, x, y, w, h, colour, radius. */
     static const struct { int g, x, y, w, h; uint32_t col; int r; } ART[] = {
@@ -2518,7 +2522,8 @@ static void pads_menu(void)
     }
     if (t & P_LEFT)  game_pick_show((game_pick + N_GAMES - 1) % N_GAMES);
     if (t & P_RIGHT) game_pick_show((game_pick + 1) % N_GAMES);
-    if (t & (P_A | P_START)) game_go(game_pick);
+    if (t & P_DOWN) games_board(lv_scr_act(), game_pick);
+    else if (t & (P_A | P_START)) game_go(game_pick);
     else if (t & P_MENU) show_screen(0);
 }
 

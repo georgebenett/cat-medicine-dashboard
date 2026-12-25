@@ -1,0 +1,219 @@
+/* First to 7, two clear, 11 at most.
+ *
+ * Every return is faster than the last. A swing timed right smashes the ball;
+ * a paddle moving as it hits makes it curve. Orbs in the middle go to whoever
+ * last hit the ball that takes them. */
+#include "pong_core.h"
+#include "pads.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int rnd(pong_t *g, int n) { return rand_r(&g->seed) % n; }
+static float clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void event(pong_t *g, int type, int p, float x, float y)
+{
+    if (g->n_ev == (int)(sizeof g->ev / sizeof g->ev[0])) return;
+    g->ev[g->n_ev].type = type;
+    g->ev[g->n_ev].p = p;
+    g->ev[g->n_ev].x = x;
+    g->ev[g->n_ev++].y = y;
+}
+
+static int wins(int a, int b) { return (a >= 7 && a - b >= 2) || a >= 11; }
+int pong_match_point(const pong_t *g)
+{
+    for (int p = 0; p < 2; p++)
+        if (wins(g->p[p].pts + 1, g->p[!p].pts)) return p;
+    return -1;
+}
+
+static void serve(pong_t *g, int toward)
+{
+    memset(g->b, 0, sizeof g->b);
+    pball_t *b = &g->b[0];
+    b->on = 1;
+    b->last = -1;
+    b->x = PONG_W / 2;
+    b->y = 160 + rnd(g, PONG_H - 320);
+    b->vx = toward ? 0.5f : -0.5f;
+    b->vy = (rnd(g, 61) - 30) / 100.0f;
+    g->serve_ms = 900;
+    g->rally = 0;
+}
+
+void pong_init(pong_t *g, int cpu, unsigned seed)
+{
+    memset(g, 0, sizeof *g);
+    g->cpu = cpu;
+    g->seed = seed;
+    g->orb = -1;
+    g->orb_ms = 5000;
+    for (int p = 0; p < 2; p++) {
+        g->p[p].h = 150;
+        g->p[p].y = (PONG_H - 150) / 2;
+    }
+    serve(g, rnd(g, 2));
+}
+
+/* The Pi watches the nearest ball coming its way, and sharpens up as it falls behind. */
+static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed)
+{
+    const pball_t *t = NULL;
+    for (int i = 0; i < PONG_BALLS; i++)
+        if (g->b[i].on && g->b[i].vx > 0 && (!t || g->b[i].x > t->x)) t = &g->b[i];
+    int behind = g->p[0].pts - g->p[1].pts;
+    *speed = clamp(0.46f + 0.04f * behind, 0.38f, 0.66f);
+    *held = *taps = 0;
+    if (!t) return;
+    float off = t->y - (g->p[1].y + g->p[1].h / 2);
+    if (off > 24) *held = P_DOWN;
+    if (off < -24) *held = P_UP;
+    if (PONG_W - PONG_FACE - t->x < t->vx * 90 && rnd(g, 100) < 8) *taps = P_A;
+}
+
+static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float speed, int dt)
+{
+    ppad_t *d = &g->p[p];
+    if (d->swing > 0) d->swing -= dt;
+    if (d->cool > 0)  d->cool -= dt;
+    if (d->ice > 0)   d->ice -= dt;
+    if (d->big > 0)   d->big -= dt;
+    float want = d->big > 0 ? 240 : 150;
+    d->y += (d->h - want) / 2;
+    d->h = want;
+    if ((taps & P_A) && d->cool <= 0) { d->swing = PONG_SWING; d->cool = 480; }
+    if (d->ice > 0) speed *= 0.4f;
+    d->v = held & P_UP ? -speed : held & P_DOWN ? speed : 0;
+    d->y = clamp(d->y + d->v * dt, 8, PONG_H - 8 - d->h);
+}
+
+static void hit(pong_t *g, pball_t *b, int p)
+{
+    ppad_t *d = &g->p[p];
+    float at = clamp((b->y - d->y - d->h / 2) / (d->h / 2), -1, 1);
+    int smash = d->swing > 0, saved = b->smash;
+    if (++g->rally > g->best_rally) g->best_rally = g->rally;
+    float v = 0.55f + 0.04f * g->rally;
+    if (v > 1.25f) v = 1.25f;
+    if (smash) v *= 1.5f;
+    b->vx = (p ? -v : v) * cosf(at * 0.85f);
+    b->vy = v * sinf(at * 0.85f);
+    b->spin = d->v * 0.0007f;
+    b->smash = smash;
+    b->last = p;
+    d->swing = 0;
+    d->score += 10 + 2 * g->rally + (smash ? 25 : 0) + (saved ? 25 : 0);
+    /* The harder the hit, the longer the world holds its breath. */
+    g->stop_ms = smash ? 60 + 5 * (g->rally < 12 ? g->rally : 12) : 0;
+    event(g, smash ? PE_SMASH : saved ? PE_SAVE : PE_HIT, p, b->x, b->y);
+}
+
+static void take_orb(pong_t *g, const pball_t *b)
+{
+    int p = b->last;
+    pball_t copy = *b;
+    event(g, PE_ORB, p, g->ox, g->oy);
+    g->p[p].score += 50;
+    if (g->orb == ORB_BIG)    g->p[p].big = 9000;
+    if (g->orb == ORB_SHIELD) g->p[p].shield = 1;
+    if (g->orb == ORB_ICE)    g->p[!p].ice = 3500;
+    if (g->orb == ORB_MULTI)
+        for (int i = 0, s = 1; i < PONG_BALLS; i++) {
+            if (g->b[i].on) continue;
+            g->b[i] = copy;
+            g->b[i].vy = copy.vy + s * 0.28f;
+            g->b[i].smash = 0;
+            s = -s;
+        }
+    g->orb = -1;
+    g->orb_ms = 5000 + rnd(g, 4000);
+}
+
+static int ball_step(pong_t *g, pball_t *b, float dt)       /* 1 = that goal won the match */
+{
+    float ox = b->x;
+    b->vy += b->spin * dt;
+    b->x += b->vx * dt;
+    b->y += b->vy * dt;
+    if (b->y < PONG_R)          { b->y = PONG_R;          b->vy = fabsf(b->vy);  b->spin = 0; }
+    if (b->y > PONG_H - PONG_R) { b->y = PONG_H - PONG_R; b->vy = -fabsf(b->vy); b->spin = 0; }
+
+    int p = b->vx > 0;
+    float face = p ? PONG_W - PONG_FACE - PONG_R : PONG_FACE + PONG_R;
+    if ((p ? ox <= face && b->x >= face : ox >= face && b->x <= face) &&
+        b->y + PONG_R > g->p[p].y && b->y - PONG_R < g->p[p].y + g->p[p].h) {
+        b->x = face;
+        hit(g, b, p);
+        return 0;
+    }
+    if (g->orb >= 0 && b->last >= 0) {
+        /* The nearest the ball came in this step, or a smash flies through it. */
+        float dx = b->x - g->ox, dy = b->y - g->oy, back = ox - b->x;
+        if (back * -dx > 0) dx = fabsf(dx) < fabsf(back) ? 0 : dx + back;
+        if (dx * dx + dy * dy < (PONG_ORB_R + PONG_R) * (PONG_ORB_R + PONG_R)) take_orb(g, b);
+    }
+    if (b->x > -PONG_R && b->x < PONG_W + PONG_R) return 0;
+
+    float edge = p ? PONG_W - PONG_R : PONG_R;
+    if (g->p[p].shield) {
+        g->p[p].shield = 0;
+        b->x = edge;
+        b->vx = -b->vx;
+        b->smash = 0;
+        event(g, PE_BLOCK, p, edge, b->y);
+        return 0;
+    }
+    b->on = 0;
+    g->rally = 0;
+    g->p[!p].pts++;
+    g->p[!p].score += 100;
+    event(g, PE_GOAL, !p, edge, b->y);
+    if (!wins(g->p[!p].pts, g->p[p].pts)) return 0;
+    g->p[!p].score += 300;
+    return 1;
+}
+
+int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], int dt)
+{
+    unsigned h[2] = { held[0], held[1] }, t[2] = { taps[0], taps[1] };
+    float speed[2] = { 0.9f, 0.9f };
+    g->n_ev = 0;
+    if (g->cpu) cpu_play(g, &h[1], &t[1], &speed[1]);
+    if (g->stop_ms > 0) {
+        g->stop_ms -= dt;
+        for (int p = 0; p < 2; p++) paddle_step(g, p, 0, t[p], 0, 0);      /* a swing now still counts */
+        return 0;
+    }
+    for (int p = 0; p < 2; p++) paddle_step(g, p, h[p], t[p], speed[p], dt);
+    if (g->serve_ms > 0) { g->serve_ms -= dt; return 0; }
+
+    /* Match point, and the ball is nearly past them: half speed. */
+    int mp = pong_match_point(g);
+    g->slow = 0;
+    for (int i = 0; mp >= 0 && i < PONG_BALLS; i++) {
+        float left = mp ? g->b[i].x - PONG_FACE : PONG_W - PONG_FACE - g->b[i].x;
+        if (g->b[i].on && (g->b[i].vx < 0) == mp && left > 0 && left < 260) g->slow = 1;
+    }
+
+    int balls = 0, served_to = 0;
+    for (int i = 0; i < PONG_BALLS; i++) {
+        if (!g->b[i].on) continue;
+        if (ball_step(g, &g->b[i], g->slow ? dt * 0.5f : dt)) return 1;
+        balls += g->b[i].on;
+        if (!g->b[i].on) served_to = g->b[i].vx > 0;
+    }
+    if (!balls) serve(g, served_to);                 /* to whoever let it in */
+
+    if ((g->orb_ms -= dt) <= 0) {
+        if (g->orb >= 0) { g->orb = -1; g->orb_ms = 4000; }
+        else {
+            g->orb = rnd(g, N_ORBS);
+            g->ox = PONG_W / 2 - 200 + rnd(g, 401);
+            g->oy = 220 + rnd(g, 340);
+            g->orb_ms = 9000;
+        }
+    }
+    return 0;
+}

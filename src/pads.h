@@ -10,3 +10,4 @@ int      pads_connected(int p);
 unsigned pads_held(int p);
 void     pads_pack(void);          /* a lone second pad becomes player 1 */
 unsigned pads_taps(int p);         /* pressed since the last call */
+void     pads_rumble(int p, int strength, int ms);   /* strength 0..100; nothing if the pad cannot */

@@ -17,6 +17,7 @@ static struct {
     int hat[2], stick[2];          /* -1, 0, 1 */
     struct input_absinfo abs[2];
     unsigned btn, held, taps;
+    int rumble;                    /* effect id, or -1: cannot */
 } pad[PADS];
 
 #define HAS(bits, n) ((bits)[(n) / 8] >> ((n) % 8) & 1)
@@ -35,7 +36,8 @@ static void look_for_pads(void)
         unsigned char key[KEY_MAX / 8 + 1] = { 0 };
         struct input_absinfo ax, ay;
         snprintf(path, sizeof path, "/dev/input/event%d", i);
-        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        int fd = open(path, O_RDWR | O_NONBLOCK);    /* writing is only for the rumble */
+        if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK);
         if (fd < 0) continue;
         /* The buttons tell a pad from the touch panel, a keyboard, or the
          * motion sensor that hid-nintendo adds as a second device. */
@@ -51,6 +53,8 @@ static void look_for_pads(void)
         pad[slot].dev = i;
         pad[slot].abs[0] = ax;
         pad[slot].abs[1] = ay;
+        struct ff_effect fx = { .type = FF_RUMBLE, .id = -1 };
+        pad[slot].rumble = ioctl(fd, EVIOCSFF, &fx) < 0 ? -1 : fx.id;
     }
 }
 
@@ -117,6 +121,15 @@ void pads_pack(void)
     if (pad[0].fd > 0 || pad[1].fd <= 0) return;
     pad[0] = pad[1];
     memset(&pad[1], 0, sizeof pad[1]);
+}
+void pads_rumble(int p, int strength, int ms)
+{
+    if (pad[p].fd <= 0 || pad[p].rumble < 0) return;
+    struct ff_effect fx = { .type = FF_RUMBLE, .id = pad[p].rumble };
+    fx.u.rumble.strong_magnitude = fx.u.rumble.weak_magnitude = strength * 0xFFFF / 100;
+    fx.replay.length = ms;
+    struct input_event go = { .type = EV_FF, .code = pad[p].rumble, .value = 1 };
+    if (ioctl(pad[p].fd, EVIOCSFF, &fx) < 0 || write(pad[p].fd, &go, sizeof go) != sizeof go) pad[p].rumble = -1;
 }
 int      pads_connected(int p) { return pad[p].fd > 0; }
 unsigned pads_held(int p)      { return pad[p].held; }
