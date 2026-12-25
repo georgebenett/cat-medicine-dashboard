@@ -8,6 +8,7 @@
 #include "scores.h"
 #include "tetris_engine.h"
 #include "ui.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@ LV_FONT_DECLARE(gb_r24);
 LV_FONT_DECLARE(gb_b32);
 LV_FONT_DECLARE(gb_num48);
 LV_FONT_DECLARE(gb_num120);
+LV_FONT_DECLARE(gb_num300);
 
 #define C_FIELD 0x181818
 #define C_GREY  0x8C8E8C
@@ -326,14 +328,83 @@ static void tetris_draw(lv_draw_ctx_t *dc)
 #define TRAIL   7
 #define SPARKS  40
 #define LUNGE   12
+#define GLOW    6
+#define GOLD    0xFFD200
+#define GC      20                   /* the court is a field of dots, lit by the ball */
+#define GR      11
+#define GX(c)   (32 + (c) * 64)
+#define GY(r)   (40 + (r) * 64)
+#define GLEVELS 6
+#define RINGS   5
+#define RING_R  104                  /* centre circle */
 static const uint32_t ORB_COL[N_ORBS] = { C_WHITE, 0x04DE71, 0xFFD200, 0x9FE8FF };
 static pong_t pg;
 static struct { float x, y, vx, vy; int ms; uint32_t col; } spark[SPARKS];
 static struct { int16_t x, y; } trail[PONG_BALLS][TRAIL];     /* newest first; x = -999: none */
 static struct { int x, y, h, look; } pad_was[2];
 static int trail_ms, call_ms, orb_was;
+static struct { float heat; uint8_t lvl; uint32_t col; } dots[GR][GC];
+static struct { float x, y, r, far; uint32_t col; } ring[RINGS];      /* spreading from a hit; far 0: free */
+static int pop_ms[2], pop_was[2], hurt_ms[2];         /* a score lighting up, a half that let one in */
+static int kmh;
+static uint32_t mid_col;
 
 static void circle_dirty(int x, int y, int r) { dirty(x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3); }
+
+static uint32_t fade(uint32_t c, int k, int of)
+{
+    return (c >> 16 & 255) * k / of << 16 | (c >> 8 & 255) * k / of << 8 | (c & 255) * k / of;
+}
+static void ripple(float x, float y, float far, uint32_t col)
+{
+    for (int i = 0; i < RINGS; i++) {
+        if (ring[i].far > 0) continue;
+        ring[i].x = x; ring[i].y = y; ring[i].r = 0; ring[i].far = far; ring[i].col = col;
+        return;
+    }
+}
+/* Each dot has a heat: the ball and passing ripples raise it, time cools it.
+ * Only dots whose drawn level changed are redrawn. */
+static void dots_step(int dt)
+{
+    for (int i = 0; i < RINGS; i++)
+        if (ring[i].far > 0 && (ring[i].r += 1.1f * dt) > ring[i].far) ring[i].far = 0;
+    for (int r = 0; r < GR; r++) for (int c = 0; c < GC; c++) {
+        float h = dots[r][c].heat - dt / 480.0f;
+        for (int i = 0; i < PONG_BALLS; i++) {
+            const pball_t *b = &pg.b[i];
+            float dx = b->x - GX(c), dy = b->y - GY(r), d2 = dx * dx + dy * dy;
+            if (!b->on || d2 > 105 * 105) continue;
+            float v = 0.9f * (1 - d2 / (105 * 105));
+            if (v > h) { h = v; dots[r][c].col = b->smash ? GOLD : b->last < 0 ? C_WHITE : P_COL[b->last]; }
+        }
+        for (int i = 0; i < RINGS; i++) {
+            if (ring[i].far <= 0) continue;
+            float dx = ring[i].x - GX(c), dy = ring[i].y - GY(r), d2 = dx * dx + dy * dy;
+            float in = LV_MAX(ring[i].r - 36, 0), out = ring[i].r + 36, v = 1 - 0.8f * ring[i].r / ring[i].far;
+            if (d2 >= in * in && d2 <= out * out && v > h) { h = v; dots[r][c].col = ring[i].col; }
+        }
+        dots[r][c].heat = LV_MAX(h, 0);
+        int l = (int)(dots[r][c].heat * GLEVELS + 0.5f);
+        if (l == dots[r][c].lvl) continue;
+        dots[r][c].lvl = l;
+        dirty(GX(c) - 8, GY(r) - 8, 16, 16);
+    }
+}
+static void speed_read(void)
+{
+    float v = 0;
+    for (int i = 0; i < PONG_BALLS; i++)
+        if (pg.b[i].on) v = LV_MAX(v, pg.b[i].vx * pg.b[i].vx + pg.b[i].vy * pg.b[i].vy);
+    kmh = (int)(sqrtf(v) * 100 + 0.5f);
+    dirty(540, 640, 200, 60);
+}
+/* The middle heats up with the rally, or takes the colour of whoever could win now. */
+static uint32_t middle_col(void)
+{
+    int mp = pong_match_point(&pg);
+    return pg.rally >= 14 ? 0xFF3B30 : pg.rally >= 9 ? C_P1 : pg.rally >= 5 ? GOLD : mp >= 0 ? P_COL[mp] : 0x4A4A4A;
+}
 
 static void burst(float x, float y, int n, float speed, uint32_t col)
 {
@@ -358,13 +429,14 @@ static void call_out(const char *s, uint32_t col, int ms)
 static int pong_look(int p)          /* what changes a paddle's picture, besides where it is */
 {
     const ppad_t *d = &pg.p[p];
-    return (d->swing > 0) | (d->ice > 0) << 1 | d->shield << 2;
+    int blink = (d->big > 0 && d->big < 1500 && d->big / 150 % 2) || (d->ice > 0 && d->ice < 900 && d->ice / 150 % 2);
+    return (d->swing > 0) | (d->ice > 0) << 1 | d->shield << 2 | (d->cool > 0) << 3 | blink << 4;
 }
 static int pong_px(int p) { int k = pg.p[p].swing > 0 ? LUNGE : 0; return p ? PONG_W - PONG_FACE - k : PONG_FACE - PONG_PW + k; }
 static void pong_moving_dirty(void)
 {
     for (int i = 0; i < PONG_BALLS; i++) {
-        if (pg.b[i].on) circle_dirty((int)pg.b[i].x, (int)pg.b[i].y, PONG_R);
+        if (pg.b[i].on) circle_dirty((int)pg.b[i].x, (int)pg.b[i].y, PONG_R + GLOW);
         for (int k = 0; k < TRAIL; k++)
             if (trail[i][k].x != -999) circle_dirty(trail[i][k].x, trail[i][k].y, PONG_R);
     }
@@ -378,9 +450,14 @@ static void pong_start(void)
     memset(spark, 0, sizeof spark);
     memset(pad_was, 0, sizeof pad_was);
     for (int i = 0; i < PONG_BALLS; i++) for (int k = 0; k < TRAIL; k++) trail[i][k].x = -999;
-    call_ms = 0;
+    memset(dots, 0, sizeof dots);
+    memset(ring, 0, sizeof ring);
+    call_ms = kmh = pop_ms[0] = pop_ms[1] = pop_was[0] = pop_was[1] = hurt_ms[0] = hurt_ms[1] = 0;
+    mid_col = middle_col();
+    speed_read();
     orb_was = -1;
     put(lbl_mid, "");
+    lv_obj_invalidate(arena);
 }
 
 static void pong_show_events(void)
@@ -392,30 +469,43 @@ static void pong_show_events(void)
         switch (pg.ev[i].type) {
         case PE_HIT:
             burst(x, y, 4, 0.25f, P_COL[p]);
+            ripple(x, y, 260, P_COL[p]);
             pads_rumble(p, 25, 60);
             break;
         case PE_SMASH:
-            burst(x, y, 16, 0.6f, 0xFFD200);
+            burst(x, y, 16, 0.6f, GOLD);
+            ripple(x, y, 620, GOLD);
             pads_rumble(p, 100, 160);
             call_out("SMASH!", P_COL[p], 600);
             break;
         case PE_SAVE:
             burst(x, y, 10, 0.4f, C_WHITE);
+            ripple(x, y, 420, C_WHITE);
             pads_rumble(p, 60, 120);
             call_out("WHAT A SAVE!", P_COL[p], 900);
             break;
         case PE_ORB:
             burst(x, y, 16, 0.4f, ORB_COL[(orb_was + N_ORBS) % N_ORBS]);
+            ripple(x, y, 480, ORB_COL[(orb_was + N_ORBS) % N_ORBS]);
             call_out(ORB_SAY[(orb_was + N_ORBS) % N_ORBS], P_COL[p], 1100);
             pads_rumble(p, 50, 200);
             break;
         case PE_BLOCK:
-            burst(x, y, 12, 0.4f, 0xFFD200);
+            burst(x, y, 12, 0.4f, GOLD);
+            ripple(x, y, 480, GOLD);
             call_out("BLOCKED!", P_COL[p], 900);
             break;
         case PE_GOAL:
             burst(x, y, 30, 0.7f, P_COL[p]);
             pads_rumble(!p, 100, 350);
+            ripple(x, y, 1500, P_COL[p]);
+            call_out("GOAL!", P_COL[p], 800);
+            pop_ms[p] = 900;
+            hurt_ms[!p] = 160;
+            dirty(p ? 0 : PONG_W / 2, 0, PONG_W / 2, PONG_H);
+            break;
+        case PE_WALL:
+            burst(x, y, 3, 0.2f, C_WHITE);
             break;
         }
     }
@@ -424,13 +514,27 @@ static void pong_show_events(void)
 static int pong_play(int dt)
 {
     unsigned h[2] = { pads_held(0), pads_held(1) }, t[2] = { pads_taps(0), pads_taps(1) };
-    int goals = pg.p[0].pts + pg.p[1].pts;
     orb_was = pg.orb;
     float ox = pg.ox, oy = pg.oy;
     pong_moving_dirty();
 
     int over = pong_step(&pg, h, t, dt);
     pong_show_events();
+    dots_step(dt);
+    if (pg.n_ev) speed_read();
+    if (middle_col() != mid_col) {
+        mid_col = middle_col();
+        dirty(636, 0, 8, PONG_H);
+        dirty(640 - RING_R, 360 - RING_R, 2 * RING_R, 2 * RING_R);
+        dirty(540, 640, 200, 60);
+    }
+    for (int p = 0; p < 2; p++) {
+        if (hurt_ms[p] > 0 && (hurt_ms[p] -= dt) <= 0) dirty(p ? PONG_W / 2 : 0, 0, PONG_W / 2, PONG_H);
+        pop_ms[p] = LV_MAX(pop_ms[p] - dt, 0);
+        int k = (pop_ms[p] + 149) / 150;
+        if (k != pop_was[p]) dirty(320 + p * 640 - 140, 200, 280, 250);
+        pop_was[p] = k;
+    }
 
     if ((trail_ms += dt) >= 16) {
         trail_ms = 0;
@@ -456,15 +560,14 @@ static int pong_play(int dt)
     for (int p = 0; p < 2; p++) {
         int x = pong_px(p), y = (int)pg.p[p].y, ph = (int)pg.p[p].h, look = pong_look(p);
         if (x != pad_was[p].x || y != pad_was[p].y || ph != pad_was[p].h || look != pad_was[p].look) {
-            dirty(pad_was[p].x, pad_was[p].y, PONG_PW, pad_was[p].h);
-            dirty(x, y, PONG_PW, ph);
+            dirty(pad_was[p].x - GLOW, pad_was[p].y - GLOW, PONG_PW + 2 * GLOW, pad_was[p].h + 2 * GLOW);
+            dirty(x - GLOW, y - GLOW, PONG_PW + 2 * GLOW, ph + 2 * GLOW);
             if ((look ^ pad_was[p].look) & 4) dirty(p ? PONG_W - 16 : 0, 0, 16, PONG_H);
         }
         pad_was[p].x = x; pad_was[p].y = y; pad_was[p].h = ph; pad_was[p].look = look;
     }
 
     /* The middle: a call for a moment, else match point, else a long rally. */
-    if (goals != pg.p[0].pts + pg.p[1].pts) call_ms = 0;
     if ((call_ms -= dt) <= 0) {
         int mp = pong_match_point(&pg);
         char s[24] = "";
@@ -476,10 +579,6 @@ static int pong_play(int dt)
     return over;
 }
 
-static uint32_t fade(uint32_t c, int k, int of)
-{
-    return (c >> 16 & 255) * k / of << 16 | (c >> 8 & 255) * k / of << 8 | (c & 255) * k / of;
-}
 static void orb_draw(lv_draw_ctx_t *dc, int orb, int x, int y)
 {
     int r = PONG_ORB_R;
@@ -502,24 +601,76 @@ static void orb_draw(lv_draw_ctx_t *dc, int orb, int x, int y)
         rect(dc, x + 4, y - 14, 9, 28, c, 2);
     }
 }
+static void court_draw(lv_draw_ctx_t *dc)
+{
+    const lv_area_t *clip = dc->clip_area;
+    char s[24];
+    for (int p = 0; p < 2; p++) {
+        int x = p * PONG_W / 2;
+        rect(dc, x, 0, PONG_W / 2, PONG_H, fade(P_COL[p], hurt_ms[p] > 0 ? 5 : 1, 12), 0);
+        rect(dc, x, 0, PONG_W / 2, 4, fade(P_COL[p], 1, 2), 0);              /* the walls */
+        rect(dc, x, PONG_H - 4, PONG_W / 2, 4, fade(P_COL[p], 1, 2), 0);
+        snprintf(s, sizeof s, "%d", pg.p[p].pts);
+        label(dc, x, 210, PONG_W / 2, s, &gb_num300, fade(P_COL[p], 6 + pop_was[p] * 2, 18), LV_TEXT_ALIGN_CENTER);
+        label(dc, x, 660, PONG_W / 2, p && np == 1 ? "THE PI" : p ? "PLAYER 2" : "PLAYER 1", &gb_r24, fade(P_COL[p], 3, 5), LV_TEXT_ALIGN_CENTER);
+    }
+    int c0 = LV_MAX((clip->x1 - 40) / 64, 0), c1 = LV_MIN((clip->x2 + 32) / 64, GC - 1);
+    int r0 = LV_MAX((clip->y1 - 48) / 64, 0), r1 = LV_MIN((clip->y2 + 24) / 64, GR - 1);
+    for (int r = r0; r <= r1; r++) for (int c = c0; c <= c1; c++) {
+        int l = dots[r][c].lvl, w = 2 + l;
+        rect(dc, GX(c) - w, GY(r) - w, 2 * w, 2 * w, l ? fade(dots[r][c].col, l + 1, GLEVELS + 2) : 0x505050, 0);
+    }
+    for (int y = 12; y < 620; y += 48)
+        if (y + 24 <= 360 - RING_R || y >= 360 + RING_R) rect(dc, 636, y, 8, 24, mid_col, 0);
+    lv_area_t a = { 640 - RING_R, 360 - RING_R, 640 + RING_R - 1, 360 + RING_R - 1 }, hit;
+    if (_lv_area_intersect(&hit, &a, clip)) {
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_opa = LV_OPA_TRANSP;
+        d.border_width = 4;
+        d.border_color = lv_color_hex(mid_col);
+        d.radius = LV_RADIUS_CIRCLE;
+        lv_draw_rect(dc, &d, &a);
+    }
+    if (kmh) {
+        snprintf(s, sizeof s, "%d KM/H", kmh);
+        label(dc, 540, 646, 200, s, &gb_num48, mid_col == 0x4A4A4A ? 0xB8BAB8 : mid_col, LV_TEXT_ALIGN_CENTER);
+    }
+}
+static void paddle_draw(lv_draw_ctx_t *dc, int p)
+{
+    const ppad_t *d = &pg.p[p];
+    int x = pong_px(p), y = (int)d->y, h = (int)d->h, look = pong_look(p);
+    uint32_t c = look & 16 ? C_WHITE : d->ice > 0 ? 0x9FE8FF : P_COL[p];
+    if (d->swing > 0) c = GOLD;
+    rect(dc, x - GLOW, y - GLOW, PONG_PW + 2 * GLOW, h + 2 * GLOW, fade(c, 1, 3), 12 + GLOW);
+    rect(dc, x, y, PONG_PW, h, fade(c, 3, 5), 12);
+    rect(dc, p ? x : x + 8, y, PONG_PW - 8, h, c, 8);                         /* the lit face */
+    /* The core is the smash: bright when ready, dark while it recovers. */
+    rect(dc, x + 9, y + h / 2 - 22, 6, 44, d->cool > 0 ? fade(c, 1, 3) : C_WHITE, 3);
+}
 static void pong_draw(lv_draw_ctx_t *dc)
 {
-    for (int y = 12; y < 720; y += 48) rect(dc, 636, y, 8, 24, 0x303030, 0);
+    static const uint32_t FIRE[TRAIL] = { GOLD, GOLD, 0xFFB000, 0xFF8A1F, C_P1, 0xD03A10, 0x8A2408 };
+    court_draw(dc);
     if (pg.orb >= 0) orb_draw(dc, pg.orb, (int)pg.ox, (int)pg.oy);
     for (int p = 0; p < 2; p++) {
-        const ppad_t *d = &pg.p[p];
-        if (d->shield) rect(dc, p ? PONG_W - 12 : 4, 0, 8, PONG_H, 0xFFD200, 0);
-        rect(dc, pong_px(p), (int)d->y, PONG_PW, (int)d->h, d->ice > 0 ? 0x9FE8FF : d->swing > 0 ? C_WHITE : P_COL[p], 12);
+        if (pg.p[p].shield) rect(dc, p ? PONG_W - 12 : 4, 0, 8, PONG_H, GOLD, 0);
+        paddle_draw(dc, p);
     }
     for (int i = 0; i < PONG_BALLS; i++) {
         const pball_t *b = &pg.b[i];
         uint32_t c = b->last < 0 ? C_WHITE : P_COL[b->last];
+        int x = (int)b->x, y = (int)b->y;
         for (int k = TRAIL - 1; k > 0; k--) {
             int r = PONG_R * (TRAIL - k) / TRAIL;
             if (trail[i][k].x != -999)
-                rect(dc, trail[i][k].x - r, trail[i][k].y - r, 2 * r, 2 * r, fade(b->smash ? 0xFFD200 : c, TRAIL - k, TRAIL + 3), LV_RADIUS_CIRCLE);
+                rect(dc, trail[i][k].x - r, trail[i][k].y - r, 2 * r, 2 * r, b->smash ? FIRE[k] : fade(c, TRAIL - k + 1, TRAIL + 2), LV_RADIUS_CIRCLE);
         }
-        if (b->on) rect(dc, (int)b->x - PONG_R, (int)b->y - PONG_R, 2 * PONG_R, 2 * PONG_R, b->smash ? 0xFFD200 : C_WHITE, LV_RADIUS_CIRCLE);
+        if (!b->on) continue;
+        rect(dc, x - PONG_R - GLOW, y - PONG_R - GLOW, 2 * (PONG_R + GLOW), 2 * (PONG_R + GLOW), fade(b->smash ? GOLD : c, 2, 5), LV_RADIUS_CIRCLE);
+        rect(dc, x - PONG_R, y - PONG_R, 2 * PONG_R, 2 * PONG_R, b->smash ? GOLD : 0xE4E6E8, LV_RADIUS_CIRCLE);
+        rect(dc, x - 8, y - 9, 9, 9, C_WHITE, LV_RADIUS_CIRCLE);               /* where the light hits it */
     }
     for (int i = 0; i < SPARKS; i++)
         if (spark[i].ms > 0) rect(dc, (int)spark[i].x - 4, (int)spark[i].y - 4, 8, 8, spark[i].col, 0);
@@ -808,7 +959,7 @@ static int score(int p)
 static void scores_show(void)
 {
     char s[24];
-    for (int p = 0; p < (game == G_PONG ? 2 : np); p++) {
+    for (int p = 0; p < np && game != G_PONG; p++) {      /* Pong has them in the court */
         snprintf(s, sizeof s, "%d", score(p));
         put(lbl_score[p], s);
     }
@@ -987,9 +1138,6 @@ static void tap_cb(lv_event_t *e)
     if (state == PLAY || state == COUNT) pause_game("Start on the controller also pauses");
 }
 
-/* The UI redraws 30 times a second at most; a fast ball needs 60. */
-static void refresh_every(int ms) { lv_timer_set_period(_lv_disp_get_refr_timer(lv_disp_get_default()), ms); }
-
 static void open_arena(lv_obj_t *parent, int which)
 {
     games_stop();
@@ -1003,9 +1151,8 @@ static void open_arena(lv_obj_t *parent, int which)
 
     int pong = which == G_PONG, tet = which == G_TETRIS;
     for (int p = 0; p < 2; p++) {
-        lbl_score[p] = text(arena, 0, 0, "", pong ? &gb_num120 : &gb_num48, P_COL[p]);
-        if (pong)     lv_obj_align(lbl_score[p], LV_ALIGN_TOP_MID, p ? 160 : -160, 24);
-        else if (tet) lv_obj_set_pos(lbl_score[p], next_x(p), TY + 170);
+        lbl_score[p] = text(arena, 0, 0, "", &gb_num48, P_COL[p]);
+        if (tet)      lv_obj_set_pos(lbl_score[p], next_x(p), TY + 170);
         else          lv_obj_align(lbl_score[p], p ? LV_ALIGN_TOP_RIGHT : LV_ALIGN_TOP_LEFT, p ? -SX : SX, 24);
     }
     for (int p = 0; tet && p < np; p++) {
@@ -1017,7 +1164,6 @@ static void open_arena(lv_obj_t *parent, int which)
     lbl_count = text(arena, 0, 0, "", &gb_num120, C_WHITE);
     lv_obj_align(lbl_count, LV_ALIGN_CENTER, 0, 0);
     last_tick = lv_tick_get();
-    refresh_every(16);
 }
 void games_start(lv_obj_t *parent, int which)
 {
@@ -1045,7 +1191,6 @@ void games_stop(void)
     lv_obj_del_async(arena);                         /* often called from its own button */
     lv_obj_add_flag(arena, LV_OBJ_FLAG_HIDDEN);
     arena = panel = NULL;
-    refresh_every(LV_DISP_DEF_REFR_PERIOD);
     for (int p = 0; p < PADS; p++) pads_taps(p);     /* not a press in the menu too */
 }
 int games_active(void) { return arena != NULL; }

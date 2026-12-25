@@ -10,7 +10,7 @@
 #define PONG_SWING  170           /* A swings for this long; meet the ball in it to smash */
 
 enum { ORB_MULTI, ORB_BIG, ORB_SHIELD, ORB_ICE, N_ORBS };
-enum { PE_HIT, PE_SMASH, PE_SAVE, PE_GOAL, PE_ORB, PE_BLOCK };      /* SAVE: a smash was returned */
+enum { PE_HIT, PE_SMASH, PE_SAVE, PE_GOAL, PE_ORB, PE_BLOCK, PE_WALL, N_PE };  /* SAVE: a smash was returned */
 
 typedef struct { float x, y, vx, vy, spin; int on, last, smash; } pball_t;      /* centre; last = hitter or -1 */
 typedef struct {

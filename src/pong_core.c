@@ -137,6 +137,7 @@ static int ball_step(pong_t *g, pball_t *b, float dt)       /* 1 = that goal won
     b->vy += b->spin * dt;
     b->x += b->vx * dt;
     b->y += b->vy * dt;
+    if (b->y < PONG_R || b->y > PONG_H - PONG_R) event(g, PE_WALL, b->last, b->x, b->y < PONG_R ? 0 : PONG_H);
     if (b->y < PONG_R)          { b->y = PONG_R;          b->vy = fabsf(b->vy);  b->spin = 0; }
     if (b->y > PONG_H - PONG_R) { b->y = PONG_H - PONG_R; b->vy = -fabsf(b->vy); b->spin = 0; }
 

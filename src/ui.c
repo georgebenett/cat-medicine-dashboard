@@ -2915,7 +2915,7 @@ void ui_init(void)
     const char *sc = getenv("CAT_SCREEN");
     ui_build(sc ? atoi(sc) % N_SCREENS : 0);
     snow_init();                             /* before the splash, which covers it */
-    if (!sc) splash_tick(lv_timer_create(splash_tick, 33, NULL));
+    if (!sc) splash_tick(lv_timer_create(splash_tick, LV_DISP_DEF_REFR_PERIOD, NULL));
     if (getenv("CAT_POPUP")) lv_obj_clear_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
     if (getenv("CAT_TOAST")) { toast(getenv("CAT_TOAST")); toast_until = 0; }  /* 0 = stays up */
 
@@ -3011,7 +3011,7 @@ void ui_tick(void)
     }
 
     time_t now = time(NULL);
-    if (now == last_sec) return;             /* the loop runs at ~200Hz; this needs 1Hz */
+    if (now == last_sec) return;             /* the loop runs at 60Hz; this needs 1Hz */
     /* The Pi has no RTC, so at boot the clock is whatever was saved at
      * shutdown until timesyncd corrects it - a jump of minutes or hours.
      * Without this the display waited for the minute to roll before

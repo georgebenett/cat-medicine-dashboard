@@ -1,14 +1,14 @@
 /* Tap latching for the evdev touch driver.
  *
  * touch_read() drains every pending event before reporting, but LVGL only
- * polls every LV_INDEV_DEF_READ_PERIOD (30ms). A tap fast enough that its
+ * polls once a frame (17ms). A tap fast enough that its
  * press AND release both land inside one poll window would otherwise be
  * reported as "released" only - LVGL never sees a press, so LV_EVENT_CLICKED
  * never fires and the button silently ignores the tap.
  *
  * So: if the drain saw a press but the finger is already up, report the
  * press now and hold the release for the next poll. LVGL then sees a proper
- * press/release pair, 30ms late but intact.
+ * press/release pair, a frame late but intact.
  */
 #ifndef TOUCH_H
 #define TOUCH_H
@@ -18,7 +18,7 @@
  * deferred:    carried between calls; caller owns the storage
  * returns:     1 to report PRESSED this poll, 0 for RELEASED
  *
- * ponytail: one tap of memory. Two complete taps inside a single 30ms
+ * ponytail: one tap of memory. Two complete taps inside a single frame
  * window collapse to one; add a small counter if that ever shows up. */
 static inline int touch_latch(int saw_press, int hw_pressed, int *deferred)
 {

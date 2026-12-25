@@ -312,6 +312,8 @@ curve it, and send the ball through an orb for three balls, a big paddle, a
 shield, or to slow the other player down. Alone, you play the Pi, which tries
 harder as it falls behind.
 
+![Pong](docs/pong.png)
+
 ![Leaderboard](docs/leaderboard.png)
 
 After a game whoever makes the top 8 signs the **leaderboard**: pick a name
@@ -324,6 +326,8 @@ it, then restart. The hourly backup does not include it.
   player 1.
 - `src/games.c` holds the games. Each step redraws only the cells that
   changed; a full redraw every step would be far too slow here.
+- The main loop runs once per refresh of the panel (60 Hz), and every
+  animation moves with it. A frame that takes over 16 ms misses its turn.
 - `src/pong_core.c` is Pong's rules and `src/scores.h` the leaderboard's file.
   Neither knows about LVGL, so `make test` plays 300 matches.
 - `src/tetris_engine.c` is the Dual Pro remote's, unchanged.

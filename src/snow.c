@@ -244,7 +244,7 @@ static void btn_step(btn_t *b)
     }
     if (!b->sliding) return;
     b->sliding = 0;
-    for (int k = 0; k < 6; k++) b->sliding |= pile_settle(&b->pile);
+    for (int k = 0; k < 3; k++) b->sliding |= pile_settle(&b->pile);
     pile_dirty(b);
     for (int s = 0; s < 2; s++) {
         if (b->pile.off[s] < 30) continue;             /* wait for a clump's worth */
@@ -354,5 +354,5 @@ void snow_init(void)
         flake[i].phase = rand() % 360;
         flake_new(i, rand() % 720);
     }
-    lv_timer_create(tick, 30, NULL);
+    lv_timer_create(tick, LV_DISP_DEF_REFR_PERIOD, NULL);
 }

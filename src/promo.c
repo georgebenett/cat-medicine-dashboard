@@ -114,7 +114,7 @@ int promo_step(uint32_t ms, uint8_t *fb, int stride)
     if (n_ready == 0) return 0;
     if (shown == 0) t0 = ms;
     uint32_t late = ms - t0 - FRAME_MS(shown);
-    if ((int32_t)late < 0) return 0;
+    if ((int32_t)late < -8) return 0;                    /* the refresh nearest to when it is due */
     if (late > 200) t0 += late;                          /* fell behind: slip, do not race */
 
     i = ready[0];

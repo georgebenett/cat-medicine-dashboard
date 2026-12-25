@@ -5,8 +5,14 @@ CC  := gcc
 CXX := g++
 
 CFLAGS   := -O2 -Wall -Wno-unused-function -I$(LVGL_DIR) -I$(LVGL_DIR)/src
-CXXFLAGS := $(CFLAGS) -std=c++11
+CXXFLAGS  = $(CFLAGS) -std=c++11
 LDFLAGS  := -lm -lpthread
+
+# Raspbian's gcc builds for the ARMv6 of the first Pi unless told otherwise,
+# without NEON. This is a Pi 3 (Cortex-A53).
+ifeq ($(shell uname -m),armv7l)
+CFLAGS   += -O3 -mcpu=cortex-a53
+endif
 
 # The seven src makefiles, not lvgl.mk: its first two lines pull in
 # demos/ and examples/ - the music player, the benchmark, every widget

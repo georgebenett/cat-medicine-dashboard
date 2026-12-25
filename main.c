@@ -9,6 +9,7 @@
  * path is the DRM backend with a hardware plane-rotation property.
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/time.h>
+#include <drm/drm.h>
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <glob.h>
@@ -232,6 +234,24 @@ static void promo_run(void)
 static lv_color_t draw_buf_1[PANEL_H * DRAW_LINES];
 static lv_color_t draw_buf_2[PANEL_H * DRAW_LINES];
 
+/* One pass of the loop per refresh of the panel: motion lands evenly and the
+ * drawing starts just as the panel does. fbdev's FBIO_WAITFORVSYNC returns at
+ * once on this driver, so ask DRM, which wants the right one of its pipes. */
+static void frame_wait(void)
+{
+    static int fd = -2, pipe;
+    if (fd == -2 && (fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC)) >= 0)
+        ioctl(fd, DRM_IOCTL_DROP_MASTER, 0);          /* only here to watch */
+    for (int tries = 0; fd >= 0 && tries < 4; tries++) {
+        union drm_wait_vblank w = { .request = {
+            .type = _DRM_VBLANK_RELATIVE | (pipe << _DRM_VBLANK_HIGH_CRTC_SHIFT), .sequence = 1 } };
+        if (!ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &w)) return;
+        if (errno == EINTR) return;
+        pipe = (pipe + 1) % 4;
+    }
+    usleep(5000);
+}
+
 int main(void)
 {
     struct fb_var_screeninfo vinfo;
@@ -323,9 +343,9 @@ int main(void)
         uint32_t now = millis();
         lv_tick_inc(now - prev);
         prev = now;
+        ui_tick();                       /* first: what it moves is drawn in this same frame */
         if (promo_on) promo_run();
         else          lv_timer_handler();
-        ui_tick();
 
         if (fading) {
             uint32_t el = millis() - fade_start;
@@ -339,7 +359,7 @@ int main(void)
             }
         }
 
-        usleep(5000);
+        frame_wait();
     }
     return 0;
 }

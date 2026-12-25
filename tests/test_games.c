@@ -19,7 +19,7 @@ static unsigned bot(const pong_t *g, int p, unsigned *seed)
 
 int main(void)
 {
-    int seen[6] = { 0 }, longest = 0;
+    int seen[N_PE] = { 0 }, longest = 0;
     for (int m = 0; m < 300; m++) {
         pong_t g;
         unsigned s = m;
@@ -41,7 +41,7 @@ int main(void)
         assert((hi >= 7 && hi - lo >= 2) || hi == 11);
         if (g.best_rally > longest) longest = g.best_rally;
     }
-    for (int i = 0; i < 6; i++) assert(seen[i]);
+    for (int i = 0; i < N_PE; i++) assert(seen[i]);
 
     pong_t g = { .p = { { .pts = 6 }, { .pts = 6 } } };
     assert(pong_match_point(&g) == -1);              /* 7-6 is not two clear */
