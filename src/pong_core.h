@@ -34,5 +34,12 @@ typedef struct {
 } pong_t;
 
 void pong_init(pong_t *g, int cpu, unsigned seed);    /* cpu: the Pi plays the right side */
-int  pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], int dt);   /* 1 = over */
+/* The clock counts whole ms and a 60 Hz refresh is 16.67: steps of 16, 17, 17
+ * make a fast ball shiver. Near a whole number of refreshes, it was exactly that. */
+static inline float frame_ms(int dt)
+{
+    float whole = (int)(dt * 0.06f + 0.5f) / 0.06f;
+    return whole > 0 && dt - whole < 2 && whole - dt < 2 ? whole : dt;
+}
+int  pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], float dt);   /* 1 = over */
 int  pong_match_point(const pong_t *g);               /* player one point from winning, or -1 */

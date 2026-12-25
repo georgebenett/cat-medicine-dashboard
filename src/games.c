@@ -543,7 +543,7 @@ static void pong_show_events(void)
     }
 }
 
-static int pong_play(int dt)
+static int pong_play(float dt)
 {
     unsigned h[2] = { pads_held(0), pads_held(1) }, t[2] = { pads_taps(0), pads_taps(1) };
     orb_was = pg.orb;
@@ -1302,7 +1302,7 @@ void games_tick(void)
     was = h;
     if (t & (P_START | P_MENU)) { pause_game("Start: continue     Select: games menu"); return; }
 
-    int over = game == G_SNAKE ? snake_play(dt) : game == G_TETRIS ? tetris_play(dt) : pong_play(dt);
+    int over = game == G_SNAKE ? snake_play(dt) : game == G_TETRIS ? tetris_play(dt) : pong_play(frame_ms(dt));
     if (over) round_over();
     else scores_show();
 }

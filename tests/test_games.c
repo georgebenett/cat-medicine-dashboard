@@ -51,6 +51,10 @@ int main(void)
     g.p[0].pts = 10; g.p[1].pts = 9;
     assert(pong_match_point(&g) == 0);
 
+    /* Whole ms from the clock, even steps for the ball; anything odd is left alone. */
+    assert(frame_ms(15) == frame_ms(16) && frame_ms(16) == frame_ms(17) && fabsf(frame_ms(17) - 16.667f) < 0.01f);
+    assert(fabsf(frame_ms(33) - 33.333f) < 0.01f && frame_ms(5) == 5 && frame_ms(25) == 25 && frame_ms(40) == 40 && !frame_ms(0));
+
     /* The super smash: what charges it, and that only both buttons fire it. */
     static const struct { unsigned held, taps; int gain; } C[] = {
         { 0, 0, 10 }, { P_DOWN, 0, 18 }, { 0, P_A, 25 }, { P_DOWN, P_A, 35 },

@@ -77,7 +77,7 @@ static void cpu_play(pong_t *g, unsigned *held, unsigned *taps, float *speed, in
     }
 }
 
-static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float speed, int dt)
+static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float speed, float dt)
 {
     ppad_t *d = &g->p[p];
     if (d->swing > 0) d->swing -= dt;
@@ -189,7 +189,7 @@ static int ball_step(pong_t *g, pball_t *b, float dt)       /* 1 = that goal won
     return 1;
 }
 
-int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], int dt)
+int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], float dt)
 {
     unsigned h[2] = { held[0], held[1] }, t[2] = { taps[0], taps[1] };
     float speed[2] = { 0.9f, 0.9f };
