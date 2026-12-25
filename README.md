@@ -320,7 +320,8 @@ After a game whoever makes the top 8 signs the **leaderboard**: pick a name
 from last time or type a new one, both players at once. It keeps the date and
 who beat whom. *Games > Leaderboard* (or Down on a controller) shows it. It is
 a plain file, `scores.csv`, one line per signed game: delete a line to remove
-it, then restart. The hourly backup does not include it.
+it, then restart. The hourly backup includes it, so keep that repo private:
+it has your guests' names in it.
 
 - `src/pads.c` reads the controllers through evdev. The first to connect is
   player 1.
@@ -343,7 +344,7 @@ network takes - and this Pi's network is the least reliable part of it.
 |---|---|---|
 | `cat-weather` | 20 min | `weather.txt` |
 | `cat-transit` | 5 min, inside the window only | `transit.txt` |
-| `cat-backup` | hourly | pushes `cat_log.csv` |
+| `cat-backup` | hourly | pushes `cat_log.csv` and `scores.csv` |
 | `cat-wifi` | 2 min | bounces a wedged link |
 | `cat-dim` | at boot | holds the panel dark |
 | `cat-hue` | daemon, 2s state / 30s structure | `hue.txt`, reads `hue.cmd` |

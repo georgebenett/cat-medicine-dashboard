@@ -51,7 +51,7 @@ static inline int score_names(const score_t *all, int n, char out[][24], int max
     return k;
 }
 
-/* Typing: ch is a capital, UTF-8. Words get one, the rest go small. */
+/* Typing, UTF-8. No double or leading spaces. */
 static inline int name_chars(const char *s)
 {
     int n = 0;
@@ -63,8 +63,8 @@ static inline void name_add(char *name, const char *ch, int max)
     size_t l = strlen(name);
     if (name_chars(name) >= max || (*ch == ' ' && (!l || name[l - 1] == ' '))) return;
     strcpy(name + l, ch);
-    if (l && name[l - 1] != ' ' && *ch != ' ') name[l + strlen(ch) - 1] += 32;      /* A-Z, and AE OE AA in Latin-1 */
 }
+static inline void key_upper(char *ch) { ch[strlen(ch) - 1] -= 32; }      /* a-z, and the Latin-1 letters */
 static inline void name_del(char *name)
 {
     size_t l = strlen(name);

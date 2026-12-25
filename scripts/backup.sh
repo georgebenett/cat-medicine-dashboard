@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copy the log off this SD card and into a private git repo.
+# Copy the log and the leaderboard off this SD card and into a private git repo.
 #
 # The Pi already authenticates to github as georgebenett over ssh, so this
 # needs no new credentials, no daemon and no cloud dependency. git also
@@ -20,6 +20,8 @@ fi
 # nothing has been logged yet, or it was reset.
 copied=0
 [ -f cat_log.csv ] && { cp -f cat_log.csv "$REPO/cat_log.csv"; copied=1; }
+# The games leaderboard, which has guests' names in it: private repo only.
+[ -f scores.csv ] && { cp -f scores.csv "$REPO/scores.csv"; copied=1; }
 # Redact the API key: the config is worth backing up, the credential is
 # not, and this repo is a remote we do not want secrets ending up in.
 [ -f cat_cfg.txt ] && {

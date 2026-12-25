@@ -66,7 +66,11 @@ int main(void)
     assert(score_names(all, 7, names, 3) == 3 && !strcmp(names[0], "Cy") && !strcmp(names[1], "George"));
 
     char n[24] = "";
-    const char *typed[] = { " ", "\xC3\x85", "S", "A", " ", " ", "\xC3\x96", "\xC3\x84" };
+    char ring[4] = "\xC3\xA5", z[2] = "z";
+    key_upper(ring);
+    key_upper(z);
+    assert(!strcmp(ring, "\xC3\x85") && !strcmp(z, "Z"));
+    const char *typed[] = { " ", ring, "s", "a", " ", " ", "\xC3\x96", "\xC3\xA4" };
     for (int i = 0; i < 8; i++) name_add(n, typed[i], 10);
     assert(!strcmp(n, "\xC3\x85sa \xC3\x96\xC3\xA4"));
     assert(name_chars(n) == 6);

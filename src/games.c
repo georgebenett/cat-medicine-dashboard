@@ -699,19 +699,24 @@ static void pong_draw(lv_draw_ctx_t *dc)
 #define NAME_MAX_  12
 #define NAMES      4                 /* offered to pick from, newest first */
 #define SCORES_MAX 2000              /* ponytail: past this the oldest are not loaded; the file keeps them */
-#define KEYS       32
-#define KEY_W      72
-#define KEY_H      76
+#define KEYS       33                /* QWERTY, three rows of 11 */
+#define KEY_COLS   11
+#define KEY_W      54
+#define KEY_H      96
+#define KEY_X      3
+#define KEY_Y      270
 static const char *GKEY[N_GAMES] = { "snake", "tetris", "pong" }, *GNAME[N_GAMES] = { "SNAKE", "TETRIS", "PONG" };
-static const char *KEY[KEYS] = { "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W",
-    "X","Y","Z","\xC3\x85","\xC3\x84","\xC3\x96", "_", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK };
-enum { K_SPACE = 29, K_DEL, K_OK };
+static const char *KEY[KEYS] = {
+    "q","w","e","r","t","y","u","i","o","p","\xC3\xA5",
+    "a","s","d","f","g","h","j","k","l","\xC3\xB6","\xC3\xA4",
+    LV_SYMBOL_UP,"z","x","c","v","b","n","m","_",LV_SYMBOL_BACKSPACE,LV_SYMBOL_OK };
+enum { K_SHIFT = 22, K_SPACE = 30, K_DEL, K_OK };
 static score_t scores[SCORES_MAX], top[ROWS];
 static int     n_scores, n_top, board_game, from_menu, winner;
 static char    names[NAMES][24], last_name[PADS][24];
 static int     n_names;
 static enum { S_NONE, S_PICK, S_TYPE, S_DONE, S_SKIP } step[PADS];
-static struct { int sel, rep; unsigned held; long pts; char name[24]; } sg[PADS];
+static struct { int sel, rep, shift; unsigned held; long pts; char name[24]; } sg[PADS];
 
 static void scores_load(void)
 {
@@ -743,10 +748,10 @@ static void sign_dirty(int p) { dirty(sign_x(p), 0, 600, 720); }
 static void sel_dirty(int p)
 {
     int x = sign_x(p), i = sg[p].sel;
-    if (step[p] == S_TYPE) dirty(x + 12 + i % 8 * KEY_W, 270 + i / 8 * KEY_H, KEY_W, KEY_H);
+    if (step[p] == S_TYPE) dirty(x + KEY_X + i % KEY_COLS * KEY_W, KEY_Y + i / KEY_COLS * KEY_H, KEY_W, KEY_H);
     else dirty(x, 160 + i * 84, 600, 74);
 }
-static void sign_type(int p) { step[p] = S_TYPE; sg[p].sel = 0; sg[p].name[0] = 0; sign_dirty(p); }
+static void sign_type(int p) { step[p] = S_TYPE; sg[p].sel = sg[p].shift = 0; sg[p].name[0] = 0; sign_dirty(p); }
 static void sign_pick(int p)
 {
     step[p] = S_PICK;
@@ -769,6 +774,12 @@ static void sign_del(int p)
     name_del(sg[p].name);
     dirty(sign_x(p), 160, 600, 84);
 }
+static const char *key_text(int p, int i, char ch[8])
+{
+    strcpy(ch, KEY[i]);
+    if (sg[p].shift && i != K_SHIFT && i < K_SPACE) key_upper(ch);
+    return ch;
+}
 static void sign_press(int p)
 {
     int i = sg[p].sel;
@@ -779,7 +790,13 @@ static void sign_press(int p)
     } else if (step[p] == S_TYPE) {
         if (i == K_OK) sign_done(p);
         else if (i == K_DEL) sign_del(p);
-        else { name_add(sg[p].name, i == K_SPACE ? " " : KEY[i], NAME_MAX_); dirty(sign_x(p), 160, 600, 84); }
+        else {
+            char ch[8];
+            int was = sg[p].shift;
+            if (i != K_SHIFT) name_add(sg[p].name, i == K_SPACE ? " " : key_text(p, i, ch), NAME_MAX_);
+            sg[p].shift = i == K_SHIFT && !was;      /* for one letter */
+            dirty(sign_x(p), 160, 600, was != sg[p].shift ? KEY_Y + 3 * KEY_H - 160 : 84);
+        }
     }
 }
 static void sign_move(int p, unsigned b)
@@ -790,10 +807,10 @@ static void sign_move(int p, unsigned b)
         int n = sign_rows();
         i = (i + (b & P_DOWN ? 1 : b & P_UP ? n - 1 : 0)) % n;
     } else {
-        int c = i % 8, r = i / 8;
-        c = (c + (b & P_RIGHT ? 1 : b & P_LEFT ? 7 : 0)) % 8;
-        r = (r + (b & P_DOWN ? 1 : b & P_UP ? 3 : 0)) % 4;
-        i = r * 8 + c;
+        int c = i % KEY_COLS, r = i / KEY_COLS;
+        c = (c + (b & P_RIGHT ? 1 : b & P_LEFT ? KEY_COLS - 1 : 0)) % KEY_COLS;
+        r = (r + (b & P_DOWN ? 1 : b & P_UP ? 2 : 0)) % 3;
+        i = r * KEY_COLS + c;
     }
     sg[p].sel = i;
     sel_dirty(p);
@@ -861,9 +878,9 @@ static void sign_draw(lv_draw_ctx_t *dc)
             snprintf(s, sizeof s, "%s_", sg[p].name);
             label(dc, x + 12, 182, 576, s, &gb_b32, C_WHITE, LV_TEXT_ALIGN_CENTER);
             for (int i = 0; i < KEYS; i++) {
-                int on = i == sg[p].sel, kx = x + 12 + i % 8 * KEY_W, ky = 270 + i / 8 * KEY_H;
-                rect(dc, kx + 3, ky + 3, KEY_W - 6, KEY_H - 6, on ? P_COL[p] : 0x303030, 14);
-                label(dc, kx, ky + 18, KEY_W, KEY[i], &gb_b32, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
+                int on = i == sg[p].sel, kx = x + KEY_X + i % KEY_COLS * KEY_W, ky = KEY_Y + i / KEY_COLS * KEY_H;
+                rect(dc, kx + 3, ky + 3, KEY_W - 6, KEY_H - 6, on ? P_COL[p] : i == K_SHIFT && sg[p].shift ? 0x6B6D6B : 0x303030, 12);
+                label(dc, kx, ky + 28, KEY_W, key_text(p, i, s), &gb_b32, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
             }
             label(dc, x, 600, 600, "Shoulder button: delete     Start: done", &gb_r24, C_GREY, LV_TEXT_ALIGN_CENTER);
         } else {
@@ -1090,8 +1107,8 @@ static void sign_tap(int x, int y)
         int c = x - sign_x(p), i = -1;
         if (c < 0 || c >= 600) continue;
         if (step[p] == S_PICK && y >= 160 && (y - 160) / 84 < sign_rows()) i = (y - 160) / 84;
-        if (step[p] == S_TYPE && y >= 270 && y < 270 + 4 * KEY_H && c >= 12 && c < 12 + 8 * KEY_W)
-            i = (y - 270) / KEY_H * 8 + (c - 12) / KEY_W;
+        if (step[p] == S_TYPE && y >= KEY_Y && y < KEY_Y + 3 * KEY_H && c >= KEY_X && c < KEY_X + KEY_COLS * KEY_W)
+            i = (y - KEY_Y) / KEY_H * KEY_COLS + (c - KEY_X) / KEY_W;
         if (i < 0) continue;
         sel_dirty(p);
         sg[p].sel = i;
