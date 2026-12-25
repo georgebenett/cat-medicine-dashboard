@@ -321,7 +321,7 @@ static void tetris_draw(lv_draw_ctx_t *dc)
 }
 
 /* --- pong: pong_core.c has the rules, this is the show ---------------
- * No screen shake: that is a full redraw, five frames on this Pi. The hits
+ * No screen shake: a full redraw takes 25 ms here, a normal frame 1. The hits
  * freeze, spark, kick the paddle and rumble the controller instead. */
 #define TRAIL   7
 #define SPARKS  40
@@ -935,6 +935,9 @@ static void tap_cb(lv_event_t *e)
     if (state == PLAY || state == COUNT) pause_game("Start on the controller also pauses");
 }
 
+/* The UI redraws 30 times a second at most; a fast ball needs 60. */
+static void refresh_every(int ms) { lv_timer_set_period(_lv_disp_get_refr_timer(lv_disp_get_default()), ms); }
+
 static void open_arena(lv_obj_t *parent, int which)
 {
     games_stop();
@@ -962,6 +965,7 @@ static void open_arena(lv_obj_t *parent, int which)
     lbl_count = text(arena, 0, 0, "", &gb_num120, C_WHITE);
     lv_obj_align(lbl_count, LV_ALIGN_CENTER, 0, 0);
     last_tick = lv_tick_get();
+    refresh_every(16);
 }
 void games_start(lv_obj_t *parent, int which)
 {
@@ -983,6 +987,7 @@ void games_stop(void)
     lv_obj_del_async(arena);                         /* often called from its own button */
     lv_obj_add_flag(arena, LV_OBJ_FLAG_HIDDEN);
     arena = panel = NULL;
+    refresh_every(LV_DISP_DEF_REFR_PERIOD);
     for (int p = 0; p < PADS; p++) pads_taps(p);     /* not a press in the menu too */
 }
 int games_active(void) { return arena != NULL; }
