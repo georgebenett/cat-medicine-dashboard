@@ -2431,6 +2431,11 @@ static void game_go(int i)
 }
 static void game_cb(lv_event_t *e) { game_go((int)(intptr_t)lv_event_get_user_data(e)); }
 
+static void rules_cb(lv_event_t *e)
+{
+    game_pick_show((int)(intptr_t)lv_event_get_user_data(e));
+    games_rules(lv_scr_act(), game_pick);
+}
 static void board_cb(lv_event_t *e) { (void)e; games_board(lv_scr_act(), game_pick); }
 
 static void pair_cb(lv_event_t *e)
@@ -2462,7 +2467,7 @@ static void build_games(lv_obj_t *s)
     static const struct { const char *name, *how; } G[N_GAMES] = {
         { "Snake",  "Most apples in 2 minutes wins. Crashing costs you two." },
         { "Tetris", "Any button turns, shoulder buttons drop." },
-        { "Pong",   "Press any button as the ball arrives to smash it. First to 7." },
+        { "Pong",   "Press A as the ball arrives to smash it. First to 7." },
     };
     /* A still from each game: which card, x, y, w, h, colour, radius. */
     static const struct { int g, x, y, w, h; uint32_t col; int r; } ART[] = {
@@ -2488,6 +2493,7 @@ static void build_games(lv_obj_t *s)
         text(c, 26, 336, G[i].name, &gb_b32, C_TEXT);
         lv_obj_t *l = text(c, 26, 388, G[i].how, &gb_r24, C_TEXT2);
         lv_obj_set_width(l, w - 64);
+        vac_button(c, 18, 466, w - 48, 68, C_BORDER_ST, "How to play", rules_cb, i, NULL);
     }
     for (unsigned k = 0; k < sizeof ART / sizeof ART[0]; k++)
         lv_obj_clear_flag(box(art[ART[k].g], ART[k].x, ART[k].y, ART[k].w, ART[k].h, ART[k].col, ART[k].r),
@@ -2523,6 +2529,7 @@ static void pads_menu(void)
     if (t & P_LEFT)  game_pick_show((game_pick + N_GAMES - 1) % N_GAMES);
     if (t & P_RIGHT) game_pick_show((game_pick + 1) % N_GAMES);
     if (t & P_DOWN) games_board(lv_scr_act(), game_pick);
+    else if (t & P_UP) games_rules(lv_scr_act(), game_pick);
     else if (t & (P_A | P_START)) game_go(game_pick);
     else if (t & P_MENU) show_screen(0);
 }

@@ -26,7 +26,7 @@ LV_FONT_DECLARE(gb_num120);
 
 static const uint32_t P_COL[2] = { C_P1, C_P2 };
 static lv_obj_t *arena, *panel, *lbl_score[2], *lbl_mid, *lbl_count;
-static enum { COUNT, PLAY, PAUSED, OVER, SIGN, BOARD } state;
+static enum { COUNT, PLAY, PAUSED, OVER, SIGN, BOARD, RULES } state;
 static int      game, np, state_ms;
 static uint32_t last_tick;
 static unsigned seed;
@@ -480,13 +480,13 @@ static uint32_t fade(uint32_t c, int k, int of)
 {
     return (c >> 16 & 255) * k / of << 16 | (c >> 8 & 255) * k / of << 8 | (c & 255) * k / of;
 }
-static void orb_draw(lv_draw_ctx_t *dc)
+static void orb_draw(lv_draw_ctx_t *dc, int orb, int x, int y)
 {
-    int x = (int)pg.ox, y = (int)pg.oy, r = PONG_ORB_R;
-    uint32_t c = ORB_COL[pg.orb];
+    int r = PONG_ORB_R;
+    uint32_t c = ORB_COL[orb];
     rect(dc, x - r, y - r, 2 * r, 2 * r, c, LV_RADIUS_CIRCLE);
     rect(dc, x - r + 5, y - r + 5, 2 * r - 10, 2 * r - 10, 0x101010, LV_RADIUS_CIRCLE);
-    switch (pg.orb) {
+    switch (orb) {
     case ORB_MULTI:                                  /* three balls */
         rect(dc, x - 6, y - 18, 13, 13, c, LV_RADIUS_CIRCLE);
         rect(dc, x - 17, y + 2, 13, 13, c, LV_RADIUS_CIRCLE);
@@ -505,7 +505,7 @@ static void orb_draw(lv_draw_ctx_t *dc)
 static void pong_draw(lv_draw_ctx_t *dc)
 {
     for (int y = 12; y < 720; y += 48) rect(dc, 636, y, 8, 24, 0x303030, 0);
-    if (pg.orb >= 0) orb_draw(dc);
+    if (pg.orb >= 0) orb_draw(dc, pg.orb, (int)pg.ox, (int)pg.oy);
     for (int p = 0; p < 2; p++) {
         const ppad_t *d = &pg.p[p];
         if (d->shield) rect(dc, p ? PONG_W - 12 : 4, 0, 8, PONG_H, 0xFFD200, 0);
@@ -707,19 +707,69 @@ static void sign_draw(lv_draw_ctx_t *dc)
 }
 
 #define TAB_X(i) (744 + (i) * 168)
+static void page_head(lv_draw_ctx_t *dc, const char *title)
+{
+    rect(dc, 0, 0, 1280, 720, 0x000000, 0);
+    label(dc, 48, 34, 600, title, &gb_num48, C_WHITE, LV_TEXT_ALIGN_LEFT);
+    for (int i = 0; i < N_GAMES; i++) {
+        int on = i == board_game;
+        rect(dc, TAB_X(i), 28, 156, 60, on ? C_P1 : 0x303030, 30);
+        label(dc, TAB_X(i), 34, 156, GNAME[i], &gb_num48, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
+    }
+}
+/* How to play: only ever opened by hand, from the games menu. */
+static void rules_draw(lv_draw_ctx_t *dc)
+{
+    static const struct {
+        const char *goal, *head;
+        struct { const char *icon, *what, *how; } r[2][4];      /* left: the controls. An orb has no icon */
+    } R[N_GAMES] = {
+        { "Eat the most apples in 2 minutes.", "Good to know", {
+            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Steer", "With the arrows or the stick" },
+              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+            { { "+1", "Eat", "Every apple makes you longer" },
+              { "-2", "Crash", "Costs two apples, then you are back" },
+              { LV_SYMBOL_LOOP, "Edges", "Out on one side, in on the other" } } } },
+        { "Fill rows to clear them. With two players, the last one standing wins.", "Good to know", {
+            { { LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "Move", "Left and right. Down goes faster" },
+              { "A", "Turn", "A, B, X or Y" },
+              { "L R", "Drop", "A shoulder button drops it at once" },
+              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+            { { LV_SYMBOL_EYE_OPEN, "Shadow", "Shows where the piece will land" },
+              { LV_SYMBOL_UP, "Attack", "Clear 2 rows at once to lift their floor" } } } },
+        { "First to 7, and 2 ahead. Every hit makes the ball faster.", "Orbs: hit one with the ball to win it", {
+            { { LV_SYMBOL_UP LV_SYMBOL_DOWN, "Move", "With the arrows or the stick" },
+              { "A", "Smash", "Press A just as the ball arrives" },
+              { LV_SYMBOL_REFRESH, "Curve", "Keep moving while you hit the ball" },
+              { LV_SYMBOL_PAUSE, "Pause", "Start pauses, Select leaves" } },
+            { { NULL, "Three balls", "Two extra balls join in" },
+              { NULL, "Big paddle", "Yours grows for 9 seconds" },
+              { NULL, "Shield", "Stops one goal for you" },
+              { NULL, "Freeze", "Slows the other player down" } } } },
+    };
+    page_head(dc, "HOW TO PLAY");
+    label(dc, 48, 108, 1184, R[board_game].goal, &gb_b32, C_WHITE, LV_TEXT_ALIGN_LEFT);
+    for (int c = 0; c < 2; c++) {
+        int x = 32 + c * 614;
+        label(dc, x + 16, 162, 580, c ? R[board_game].head : "Controls", &gb_r24, C_GREY, LV_TEXT_ALIGN_LEFT);
+        for (int i = 0; i < 4 && R[board_game].r[c][i].what; i++) {
+            int y = 200 + i * 102;
+            const char *icon = R[board_game].r[c][i].icon;
+            rect(dc, x, y, 602, 92, 0x1C1C1C, 14);
+            if (icon) label(dc, x, y + 26, 110, icon, &gb_b32, C_P1, LV_TEXT_ALIGN_CENTER);
+            else orb_draw(dc, i, x + 55, y + 46);
+            label(dc, x + 118, y + 10, 470, R[board_game].r[c][i].what, &gb_b32, C_WHITE, LV_TEXT_ALIGN_LEFT);
+            label(dc, x + 118, y + 52, 470, R[board_game].r[c][i].how, &gb_r24, 0xB8BAB8, LV_TEXT_ALIGN_LEFT);
+        }
+    }
+}
 static void board_draw(lv_draw_ctx_t *dc)
 {
     static const char *MON[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     char s[64], now[17];
     time_t t = time(NULL);
     strftime(now, sizeof now, "%Y-%m-%d", localtime(&t));
-    rect(dc, 0, 0, 1280, 720, 0x000000, 0);
-    label(dc, 48, 34, 600, "LEADERBOARD", &gb_num48, C_WHITE, LV_TEXT_ALIGN_LEFT);
-    for (int i = 0; i < N_GAMES; i++) {
-        int on = i == board_game;
-        rect(dc, TAB_X(i), 28, 156, 60, on ? C_P1 : 0x303030, 30);
-        label(dc, TAB_X(i), 34, 156, GNAME[i], &gb_num48, on ? 0x191A1D : C_WHITE, LV_TEXT_ALIGN_CENTER);
-    }
+    page_head(dc, "LEADERBOARD");
     if (!n_top) label(dc, 0, 320, 1280, "Nobody yet. Play a game and be the first.", &gb_b32, C_GREY, LV_TEXT_ALIGN_CENTER);
     for (int i = 0; i < n_top; i++) {
         const score_t *r = &top[i];
@@ -745,6 +795,7 @@ static void draw_cb(lv_event_t *e)
     lv_draw_ctx_t *dc = lv_event_get_draw_ctx(e);
     if (state == SIGN) { sign_draw(dc); return; }
     if (state == BOARD) { board_draw(dc); return; }
+    if (state == RULES) { rules_draw(dc); return; }
     if (game == G_SNAKE) snake_draw(dc);
     else if (game == G_TETRIS) tetris_draw(dc);
     else pong_draw(dc);
@@ -810,14 +861,16 @@ static void pause_game(const char *why)
     panel_open("PAUSED", C_WHITE, why, "Continue");
 }
 /* The result, then the signing if anybody made the board, then the board. */
-static void to_board(void)
+static void clear_labels(void)                       /* the game's, off a full page */
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(arena); i++) lv_obj_add_flag(lv_obj_get_child(arena, i), LV_OBJ_FLAG_HIDDEN);
+}
+static void to_page(int page)
 {
     sign_store();
     panel_close();
-    state = BOARD;
-    state_ms = 0;
-    lv_obj_add_flag(lbl_mid, LV_OBJ_FLAG_HIDDEN);
-    for (int p = 0; p < 2; p++) lv_obj_add_flag(lbl_score[p], LV_OBJ_FLAG_HIDDEN);
+    clear_labels();
+    set_state(page);
     lv_obj_t *l;
     panel = box(arena, 340, 618, 600, 84, 0x000000, 0);
     vac_button(panel, from_menu ? 170 : 32, 0, 260, 84, C_P1, from_menu ? "Back" : "Play again", again_cb, 0, &l);
@@ -837,12 +890,11 @@ static void to_sign(void)
         sg[p].held = ~0u;
         any |= (step[p] = p < np && makes_board(game, sg[p].pts) ? S_PICK : S_NONE) != S_NONE;
     }
-    if (!any) { to_board(); return; }
+    if (!any) { to_page(BOARD); return; }
     panel_close();
     set_state(SIGN);
-    lv_obj_add_flag(lbl_mid, LV_OBJ_FLAG_HIDDEN);
+    clear_labels();
     for (int p = 0; p < PADS; p++) {
-        lv_obj_add_flag(lbl_score[p], LV_OBJ_FLAG_HIDDEN);
         pads_taps(p);
         if (step[p] == S_NONE) continue;
         if (n_names) sign_pick(p); else sign_type(p);
@@ -863,7 +915,7 @@ static void sign_tick(int dt)
         else if (step[p] == S_TYPE && (t & P_START)) sign_done(p);
     }
     for (int p = 0; p < PADS; p++) if (step[p] == S_PICK || step[p] == S_TYPE) return;
-    to_board();
+    to_page(BOARD);
 }
 static void sign_tap(int x, int y)
 {
@@ -885,7 +937,7 @@ static void again_cb(lv_event_t *e)
 {
     (void)e;
     if (state == OVER) { to_sign(); return; }
-    if (state == BOARD) {
+    if (state == BOARD || state == RULES) {
         if (from_menu) games_stop();
         else games_start(lv_obj_get_parent(arena), game);    /* a second player may have joined */
         return;
@@ -930,7 +982,7 @@ static void tap_cb(lv_event_t *e)
     (void)e;
     lv_indev_get_point(lv_indev_get_act(), &at);
     if (state == SIGN) sign_tap(at.x, at.y);
-    for (int i = 0; state == BOARD && i < N_GAMES; i++)
+    for (int i = 0; (state == BOARD || state == RULES) && i < N_GAMES; i++)
         if (at.y < 104 && at.x >= TAB_X(i) && at.x < TAB_X(i) + 156) board_open(i);
     if (state == PLAY || state == COUNT) pause_game("Start on the controller also pauses");
 }
@@ -977,7 +1029,13 @@ void games_board(lv_obj_t *parent, int which)
 {
     open_arena(parent, which);
     from_menu = 1;
-    to_board();
+    to_page(BOARD);
+}
+void games_rules(lv_obj_t *parent, int which)
+{
+    open_arena(parent, which);
+    from_menu = 1;
+    to_page(RULES);
 }
 
 void games_stop(void)
@@ -1002,7 +1060,7 @@ void games_tick(void)
     state_ms += dt;
 
     if (state == SIGN) { sign_tick(dt); return; }
-    if (state == BOARD) {
+    if (state == BOARD || state == RULES) {
         unsigned t = pads_taps(0) | pads_taps(1);
         if (state_ms < 600) return;
         if (t & (P_LEFT | P_RIGHT)) board_open((board_game + (t & P_LEFT ? N_GAMES - 1 : 1)) % N_GAMES);

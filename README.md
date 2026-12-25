@@ -303,12 +303,13 @@ D and hold its pair button for 3 seconds. After that, pressing Home on the pad
 reconnects it. `scripts/pair-pads.sh` does the same from a shell.
 
 A or Start opens the games from any screen, Start pauses, Select leaves.
-A due dose still shows during a game, once a minute.
+A due dose still shows during a game, once a minute. *How to play* on a game's
+card (or Up on a controller) shows its rules; they never open by themselves.
 
 **Pong** is first to 7, two clear, 11 at most. Every return is faster than the
-last. Press any button as the ball arrives to *smash* it, move as you hit to
+last. Press A as the ball arrives to *smash* it, move as you hit to
 curve it, and send the ball through an orb for three balls, a big paddle, a
-shield, or to freeze the other side. Alone, you play the Pi, which tries
+shield, or to slow the other player down. Alone, you play the Pi, which tries
 harder as it falls behind.
 
 ![Leaderboard](docs/leaderboard.png)
