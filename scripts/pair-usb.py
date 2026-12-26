@@ -58,13 +58,14 @@ def usb_pad():
         u = open(h + "/device/uevent").read()
         if "HID_ID=0003:0000057E:00002009" in u: return "/dev/" + os.path.basename(h)
 
-def bt_event():
+def bt_event(mac):
     for d in glob.glob("/sys/class/input/event*"):
         try:
             n = open(d + "/device/name").read(); bus = open(d + "/device/id/bustype").read()
             ff = open(d + "/device/capabilities/ff").read().split()
+            uniq = open(d + "/device/uniq").read().strip().upper()
         except OSError: continue
-        if bus.strip() == "0005" and "Pro Controller" in n and "IMU" not in n and any(int(x, 16) for x in ff):
+        if bus.strip() == "0005" and uniq == mac and "Pro Controller" in n and "IMU" not in n and any(int(x, 16) for x in ff):
             return "/dev/input/" + os.path.basename(d)
 
 def shake(dev):
@@ -74,10 +75,10 @@ def shake(dev):
     for _ in range(3): os.write(fd, struct.pack("=IIHHi", 0, 0, 0x15, i, 1)); time.sleep(1.2)
     os.close(fd)
 
-def wait(seconds):
+def wait(seconds, mac):
     end = time.time() + seconds
     while time.time() < end:
-        d = bt_event()
+        d = bt_event(mac)
         if d: return d
         time.sleep(.5)
 
@@ -109,13 +110,13 @@ def main():
     time.sleep(3)
 
     tell(">>> UNPLUG the cable, wait 3 seconds, then press HOME once.")
-    dev = wait(40)
+    dev = wait(40, mac)
     if not dev:
         tell(">>> Not yet. Hold the PAIR button for 3 seconds (switch on S).")
         time.sleep(5)
         for _ in range(4):
             run("bluetoothctl", "connect", mac, t=15)
-            dev = wait(5)
+            dev = wait(5, mac)
             if dev: break
     if dev:
         time.sleep(2); tell("CONNECTED over Bluetooth. It should shake three times..."); shake(dev)

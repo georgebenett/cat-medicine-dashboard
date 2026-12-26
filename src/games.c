@@ -508,12 +508,12 @@ static void pong_show_events(void)
         case PE_HIT:
             burst(x, y, 4, 0.25f, P_COL[p]);
             ripple(x, y, 260, P_COL[p]);
-            buzz(p, 25, 60);
+            buzz(p, 10, 40);
             break;
         case PE_SMASH:
             burst(x, y, 16, 0.6f, GOLD);
             ripple(x, y, 620, GOLD);
-            buzz(p, 100, 160);
+            buzz(p, 60, 90);
             call_out("SMASH!", P_COL[p], 600);
             break;
         case PE_SUPER:

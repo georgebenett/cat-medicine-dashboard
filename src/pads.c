@@ -181,7 +181,7 @@ void pads_rumble(int p, int strength, int ms)
     if (pad[p].fd <= 0) return;
     if (pad[p].raw > 0) {
         raw_rumble(p, strength);
-        pad[p].hush = now_ms() + (ms < 80 ? 80 : ms);   /* shorter does not spin the motor up */
+        pad[p].hush = now_ms() + ms;
         return;
     }
     if (pad[p].rumble < 0) return;
