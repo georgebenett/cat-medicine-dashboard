@@ -302,6 +302,10 @@ works. To pair: *Games > Pair controllers*, then set the switch on the pad to
 D and hold its pair button for 3 seconds. After that, pressing Home on the pad
 reconnects it. `scripts/pair-pads.sh` does the same from a shell.
 
+**Rumble** needs the switch on S, and those are paired through the USB cable:
+plug the pad into the Pi, run `sudo python3 scripts/pair-usb.py` and follow it.
+(Over D the Lite 2 has no rumble, and S would not pair over the air here.)
+
 A or Start opens the games from any screen, Start pauses, Select leaves.
 A due dose still shows during a game, once a minute. *How to play* on a game's
 card (or Up on a controller) shows its rules; they never open by themselves.
