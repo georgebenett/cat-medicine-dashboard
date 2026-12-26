@@ -7,12 +7,14 @@
  * the whole screen once a second. */
 #ifdef __linux__
 #include "pads.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/input.h>
 
@@ -23,7 +25,42 @@ static struct {
     float tilt;                    /* the stick up and down, -1..1 */
     unsigned btn, held, taps;
     int rumble;                    /* effect id, or -1: cannot */
+    int raw, seq;                  /* a Pro Controller's hidraw, if raw > 0 */
+    long long hush;                /* when its rumble ends, ms; 0 = quiet */
 } pad[PADS];
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* A Pro Controller is rumbled directly. hid-nintendo holds every packet until
+ * reports arrive evenly, which this one's never do over Bluetooth, so each buzz
+ * came late and they piled up. */
+static int raw_of(int evdev)
+{
+    char dir[80], path[300];
+    snprintf(dir, sizeof dir, "/sys/class/input/event%d/device/device/hidraw", evdev);
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int fd = -1;
+    for (struct dirent *e; fd < 0 && (e = readdir(d));)
+        if (!strncmp(e->d_name, "hidraw", 6)) {
+            snprintf(path, sizeof path, "/dev/%s", e->d_name);
+            fd = open(path, O_WRONLY | O_NONBLOCK);
+        }
+    closedir(d);
+    return fd;
+}
+
+static void raw_rumble(int p, int strength)
+{
+    unsigned char m[10];
+    pro_rumble(m, pad[p].seq++, strength);
+    if (write(pad[p].raw, m, sizeof m) != sizeof m) perror("pads: rumble");
+}
 
 #define HAS(bits, n) ((bits)[(n) / 8] >> ((n) % 8) & 1)
 
@@ -60,6 +97,8 @@ static void look_for_pads(void)
         pad[slot].abs[1] = ay;
         struct ff_effect fx = { .type = FF_RUMBLE, .id = -1 };
         pad[slot].rumble = ioctl(fd, EVIOCSFF, &fx) < 0 ? -1 : fx.id;
+        struct input_id id;
+        if (ioctl(fd, EVIOCGID, &id) == 0 && id.vendor == 0x057e) pad[slot].raw = raw_of(i);
     }
 }
 
@@ -119,10 +158,12 @@ void pads_poll(void)
         struct input_event e;
         ssize_t n;
         if (pad[p].fd <= 0) continue;
+        if (pad[p].hush && now_ms() >= pad[p].hush) { raw_rumble(p, 0); pad[p].hush = 0; }
         while ((n = read(pad[p].fd, &e, sizeof e)) == (ssize_t)sizeof e) on_event(p, &e);
         if (n < 0 && errno != EAGAIN && errno != EINTR) {      /* switched off or out of range */
             printf("pad %d: gone\n", p + 1);
             close(pad[p].fd);
+            if (pad[p].raw > 0) close(pad[p].raw);
             memset(&pad[p], 0, sizeof pad[p]);
             look = 1;                                          /* a third one may be waiting */
         }
@@ -137,7 +178,13 @@ void pads_pack(void)
 }
 void pads_rumble(int p, int strength, int ms)
 {
-    if (pad[p].fd <= 0 || pad[p].rumble < 0) return;
+    if (pad[p].fd <= 0) return;
+    if (pad[p].raw > 0) {
+        raw_rumble(p, strength);
+        pad[p].hush = now_ms() + (ms < 80 ? 80 : ms);   /* shorter does not spin the motor up */
+        return;
+    }
+    if (pad[p].rumble < 0) return;
     struct ff_effect fx = { .type = FF_RUMBLE, .id = pad[p].rumble };
     fx.u.rumble.strong_magnitude = fx.u.rumble.weak_magnitude = strength * 0xFFFF / 100;
     fx.replay.length = ms;

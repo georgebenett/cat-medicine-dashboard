@@ -16,10 +16,6 @@ WorkingDirectory=/home/georges/cat-medicine-dashboard
 ExecStartPre=-/bin/sh -c 'p=$$(grep -l "frame buffer device" /sys/class/vtconsole/*/name | head -1); [ -n "$$p" ] && echo 0 > "$$(dirname "$$p")/bind"'
 ExecStopPost=-/bin/sh -c 'p=$$(grep -l "frame buffer device" /sys/class/vtconsole/*/name | head -1); [ -n "$$p" ] && echo 1 > "$$(dirname "$$p")/bind"'
 
-# Controllers on S: in Bluetooth sniff mode their reports arrive in clumps, and
-# hid-nintendo then holds each rumble back waiting for a steady one. Waits for
-# the radio; applies to controllers that connect afterwards.
-ExecStartPost=-/bin/sh -c 'for i in $$(seq 20); do hciconfig hci0 lp rswitch && break; sleep 1; done'
 ExecStart=/home/georges/cat-medicine-dashboard/app
 # on-failure, not always: the Exit to shell button calls exit(0), and that
 # has to actually stay stopped. A crash or a signal still gets restarted.

@@ -20,6 +20,12 @@ static unsigned bot(const pong_t *g, int p, unsigned *seed)
 
 int main(void)
 {
+    unsigned char m[10];                                  /* the rumble report: quiet and full */
+    pro_rumble(m, 17, 0);
+    assert(!memcmp(m, "\x10\x01\x00\x01\x40\x40\x00\x01\x40\x40", 10));
+    pro_rumble(m, 0, 100);
+    assert(!memcmp(m + 2, "\x00\xc9\x40\x72\x00\xc9\x40\x72", 8));
+
     int seen[N_PE] = { 0 }, longest = 0;
     for (int m = 0; m < 300; m++) {
         pong_t g;

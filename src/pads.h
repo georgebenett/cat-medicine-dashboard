@@ -15,6 +15,20 @@ void     pads_pack(void);          /* a lone second pad becomes player 1 */
 unsigned pads_taps(int p);         /* pressed since the last call */
 void     pads_rumble(int p, int strength, int ms);   /* strength 0..100; nothing if the pad cannot */
 
+/* The Switch Pro Controller's own rumble report (id 0x10): the same four bytes
+ * for each side, at 320 and 160 Hz. The strength scale inside is logarithmic,
+ * so 1..100 lands in its upper part, where a motor can be felt. */
+static inline void pro_rumble(unsigned char m[10], int seq, int strength)
+{
+    int n = strength <= 0 ? 0 : strength >= 100 ? 100 : 40 + strength * 3 / 5;
+    m[0] = 0x10;
+    m[1] = seq & 15;
+    m[2] = m[6] = 0;
+    m[3] = m[7] = 1 + 2 * n;
+    m[4] = m[8] = 0x40 + (n & 1) * 0x80;
+    m[5] = m[9] = 0x40 + n / 2;
+}
+
 /* A stick's reading as -1..1; what is done with it is up to tune.h. */
 static inline float tilt_of(int v, int lo, int hi)
 {
