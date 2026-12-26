@@ -2436,7 +2436,6 @@ static void rules_cb(lv_event_t *e)
     game_pick_show((int)(intptr_t)lv_event_get_user_data(e));
     games_rules(lv_scr_act(), game_pick);
 }
-static void tune_cb(lv_event_t *e) { (void)e; game_pick_show(G_PONG); games_tune(lv_scr_act()); }
 static void board_cb(lv_event_t *e) { (void)e; games_board(lv_scr_act(), game_pick); }
 
 static void pair_cb(lv_event_t *e)
@@ -2494,9 +2493,7 @@ static void build_games(lv_obj_t *s)
         text(c, 26, 336, G[i].name, &gb_b32, C_TEXT);
         lv_obj_t *l = text(c, 26, 388, G[i].how, &gb_r24, C_TEXT2);
         lv_obj_set_width(l, w - 64);
-        int tw = i == G_PONG ? 130 : 0;              /* Pong's rackets can be tuned */
-        vac_button(c, 18, 466, w - 48 - tw, 68, C_BORDER_ST, "How to play", rules_cb, i, NULL);
-        if (tw) vac_button(c, 18 + w - 48 - tw + 10, 466, tw - 10, 68, C_BORDER_ST, "Tune", tune_cb, 0, NULL);
+        vac_button(c, 18, 466, w - 48, 68, C_BORDER_ST, "How to play", rules_cb, i, NULL);
     }
     for (unsigned k = 0; k < sizeof ART / sizeof ART[0]; k++)
         lv_obj_clear_flag(box(art[ART[k].g], ART[k].x, ART[k].y, ART[k].w, ART[k].h, ART[k].col, ART[k].r),
@@ -2534,7 +2531,6 @@ static void pads_menu(void)
     if (t & P_DOWN) games_board(lv_scr_act(), game_pick);
     else if (t & P_UP) games_rules(lv_scr_act(), game_pick);
     else if (t & (P_A | P_START)) game_go(game_pick);
-    else if ((t & P_DROP) && game_pick == G_PONG) games_tune(lv_scr_act());
     else if (t & P_MENU) show_screen(0);
 }
 

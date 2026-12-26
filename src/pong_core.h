@@ -19,7 +19,6 @@ typedef struct { float x, y, vx, vy, spin; int on, last, smash; } pball_t;      
 typedef struct {
     float y, h, v;                /* top, length, speed */
     float tilt;                   /* in: speed asked for by an analog stick, -1..1; 0 = go by the buttons */
-    float top, tau;               /* in: share of full speed the buttons give; ms to get there */
     int   swing, cool, big, ice;  /* ms left */
     int   super, charge;          /* ms left of the super swing; 0..PONG_FULL, spent when it lands */
     int   shield, pts, score;

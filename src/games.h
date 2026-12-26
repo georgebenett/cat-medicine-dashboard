@@ -5,7 +5,6 @@ enum { G_SNAKE, G_TETRIS, G_PONG, N_GAMES };
 void games_start(lv_obj_t *parent, int which);
 void games_board(lv_obj_t *parent, int which);     /* just the leaderboard */
 void games_rules(lv_obj_t *parent, int which);     /* how to play */
-void games_tune(lv_obj_t *parent);                 /* each player's Pong racket */
 void games_stop(void);
 int  games_active(void);
 void games_tick(void);             /* every pass of the main loop */

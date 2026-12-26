@@ -54,8 +54,6 @@ void pong_init(pong_t *g, int cpu, unsigned seed)
     g->pace = 1;
     for (int p = 0; p < 2; p++) {
         g->p[p].h = 150;
-        g->p[p].top = 1;
-        g->p[p].tau = 35;
         g->p[p].y = (PONG_H - 150) / 2;
     }
     serve(g, rnd(g, 2));
@@ -97,8 +95,8 @@ static void paddle_step(pong_t *g, int p, unsigned held, unsigned taps, float sp
     if ((held & P_BOTH) == P_BOTH && (taps & P_BOTH) && d->charge >= PONG_FULL) d->super = PONG_SUPER;
     if (d->ice > 0) speed *= 0.4f;
     /* Up to speed, and to a stop, over a few frames: smooth, but not felt as lag. */
-    float go = d->tilt ? d->tilt : held & P_UP ? -d->top : held & P_DOWN ? d->top : 0;
-    d->v += (go * speed - d->v) * clamp(dt / (d->tau + 0.01f), 0, 1);
+    float go = d->tilt ? d->tilt : held & P_UP ? -1 : held & P_DOWN ? 1 : 0;
+    d->v += (go * speed - d->v) * clamp(dt / 35, 0, 1);
     if (fabsf(d->v) < 0.02f) d->v = 0;
     d->y = clamp(d->y + d->v * dt, 8, PONG_H - 8 - d->h);
 }

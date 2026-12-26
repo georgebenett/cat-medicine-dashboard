@@ -5,7 +5,6 @@
 #include "src/pads.h"
 #include "src/pong_core.h"
 #include "src/scores.h"
-#include "src/tune.h"
 
 /* Follows the ball, sometimes badly, and swings now and then. */
 static unsigned bot(const pong_t *g, int p, unsigned *seed)
@@ -62,30 +61,9 @@ int main(void)
     assert(frame_ms(15) == frame_ms(16) && frame_ms(16) == frame_ms(17) && fabsf(frame_ms(17) - 16.667f) < 0.01f);
     assert(fabsf(frame_ms(33) - 33.333f) < 0.01f && frame_ms(5) == 5 && frame_ms(25) == 25 && frame_ms(40) == 40 && !frame_ms(0));
 
-    /* The stick, and what a player's tuning makes of it. */
+    /* The stick. */
     assert(tilt_of(255, 0, 255) == 1 && tilt_of(0, 0, 255) == -1 && !tilt_of(0, -32767, 32767) && !tilt_of(5, 0, 0));
-    tune_t tu[2];
-    tune_reset(&tu[0]);
-    tune_reset(&tu[1]);
-    assert(!tune_out(&tu[0], tilt_of(127, 0, 255)) && !tune_out(&tu[0], 0.1f) && tune_out(&tu[0], 0.92f) == 1 && tune_out(&tu[0], -1) == -1);
-    for (int i = 0; i < 3 * 3 * 3; i++) {                    /* any tuning: still at rest, never backwards, never too fast */
-        tune_set(&tu[1], T_SENS, i % 3 * 105 + 40);
-        tune_set(&tu[1], T_CURVE, i / 3 % 3 * 50);
-        tune_set(&tu[1], T_DEAD, i / 9 * 20);
-        float low = 0;
-        assert(!tune_out(&tu[1], tilt_of(127, 0, 255)));
-        for (int k = 0; k <= 100; k++) {
-            float o = tune_out(&tu[1], k / 100.0f);
-            assert(o >= low && o <= 1 && tune_out(&tu[1], -k / 100.0f) == -o);
-            low = o;
-        }
-    }
-    tune_line(tu, "p1_inertia=90\n");
-    tune_line(tu, "p2_rumble=9999\n");
-    tune_line(tu, "p3_inertia=1\n");
-    tune_line(tu, "p1_nonsense=1\n");
-    tune_line(tu, "rubbish");
-    assert(tu[0].v[T_INERTIA] == 90 && tu[0].v[T_SENS] == 100 && tu[1].v[T_RUMBLE] == 100);
+    assert(!stick_speed(tilt_of(127, 0, 255)) && !stick_speed(0.1f) && stick_speed(0.92f) == 1 && stick_speed(-1) == -1);
     for (int k = 0; k < 2; k++) {                            /* half a tilt is half the speed */
         unsigned no[2] = { 0, 0 };
         pong_init(&g, 0, 1);

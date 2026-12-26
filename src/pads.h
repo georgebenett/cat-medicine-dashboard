@@ -10,7 +10,6 @@ void     pads_poll(void);          /* every pass of the main loop */
 int      pads_connected(int p);
 unsigned pads_held(int p);
 float    pads_tilt(int p);         /* the stick, -1 (up) .. 1, raw; 0 while the arrows are in use */
-unsigned pads_arrows(int p);       /* pads_held, but only the arrows: not the stick */
 void     pads_pack(void);          /* a lone second pad becomes player 1 */
 unsigned pads_taps(int p);         /* pressed since the last call */
 void     pads_rumble(int p, int strength, int ms);   /* strength 0..100; nothing if the pad cannot */
@@ -29,9 +28,18 @@ static inline void pro_rumble(unsigned char m[10], int seq, int strength)
     m[5] = m[9] = 0x40 + n / 2;
 }
 
-/* A stick's reading as -1..1; what is done with it is up to tune.h. */
+/* A stick's reading as -1..1. */
 static inline float tilt_of(int v, int lo, int hi)
 {
     float t = hi > lo ? (2.0f * v - lo - hi) / (hi - lo) : 0;
     return t < -1 ? -1 : t > 1 ? 1 : t;
+}
+
+/* The speed it asks of a paddle: nothing near the middle, and a worn stick
+ * stops short of the end, so 90% is all of it. */
+static inline float stick_speed(float t)
+{
+    float a = ((t < 0 ? -t : t) - 0.12f) / 0.78f;
+    a = a < 0 ? 0 : a > 1 ? 1 : a;
+    return t < 0 ? -a : a;
 }
