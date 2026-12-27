@@ -21,14 +21,16 @@
 static struct { int id; float pan, pitch; } queue[QUEUE];
 static atomic_uint put_at, got_at;                /* no lock: the game must never wait for the mixer */
 static atomic_int  want, hello, track = -1, lead;
-int sound_sync;
+int sound_sync, sound_vol = 70;
 
 /* What the speaker says of itself, through bluez-alsa: "Delay: 202.8 ms". Takes
- * a moment, so it is asked for before the stream starts, not during. */
+ * a moment, so it is asked for before the stream starts, not during. bluez-alsa
+ * has a volume too: it stays at full, or there would be two to look for. */
 static int speaker_ms(void)
 {
     float ms = 0;
-    FILE *f = popen("bluealsa-cli -v list-pcms 2>/dev/null | sed -n 's/^Delay: //p'", "r");
+    FILE *f = popen("p=$(bluealsa-cli list-pcms 2>/dev/null | grep -m1 a2dpsrc) && bluealsa-cli volume $p 127 >/dev/null 2>&1; "
+                    "bluealsa-cli -v list-pcms 2>/dev/null | sed -n 's/^Delay: //p'", "r");
     if (f) { if (fscanf(f, "%f", &ms) != 1) ms = 0; pclose(f); }
     return ms > 20 && ms < 600 ? ms : 200;
 }
@@ -37,6 +39,7 @@ static void *run(void *arg)
 {
     (void)arg;
     static synth_t syn;
+    float gain = 0;
     synth_init(&syn);
     /* Ahead of everything but the kernel, aplay too, or short buffers run dry. */
     struct sched_param rt = { .sched_priority = 5 };
@@ -64,6 +67,11 @@ static void *run(void *arg)
             if (blocks == 30) lead = delay;
             syn.level = track;
             synth_mix(&syn, out);
+            float to = sound_vol * sound_vol / 10000.0f;      /* squared: even steps to the ear */
+            for (int i = 0; i < 2 * S_FRAMES; i++) {
+                gain += (to - gain) * 0.002f;                 /* glides, or dragging the slider crackles */
+                out[i] = (int16_t)(out[i] * gain);
+            }
             if (fwrite(out, sizeof out, 1, p) != 1 || fflush(p)) break;
         }
         lead = 0;

@@ -8,4 +8,5 @@ void sound_play(int id, float pan, float pitch);  /* pan -1 (left) .. 1; pitch 1
 void sound_track(int level);                      /* the backing track: 0 calm .. 4 hectic, -1 none */
 void sound_hello(void);                           /* a chime as soon as the speaker plays */
 int  sound_lead(void);                            /* ms from sound_play to hearing it; 0 if nothing plays */
+extern int sound_vol;                             /* 0..100 */
 extern int sound_sync;                            /* added to that by hand, for a speaker that misreports */

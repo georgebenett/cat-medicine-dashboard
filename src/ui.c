@@ -254,6 +254,7 @@ static void cfg_load(void)
         else if (!strcmp(k, "dim_pct"))    { int p = atoi(v); if (p >= 5 && p <= 60) dim_pct = p; }
         else if (!strcmp(k, "backlight"))  { int b = atoi(v); if (b >= 5 && b <= 100) backlight_pct = b; }
         else if (!strcmp(k, "bl_auto"))    bl_auto = atoi(v);
+        else if (!strcmp(k, "sound_vol")) { int p = atoi(v); if (p >= 0 && p <= 100) sound_vol = p; }
         else if (!strcmp(k, "sound_sync")) { int m = atoi(v); if (m >= -300 && m <= 300) sound_sync = m; }
         else if (!strcmp(k, "lat"))        snprintf(cfg_lat, sizeof cfg_lat, "%s", v);
         else if (!strcmp(k, "lon"))        snprintf(cfg_lon, sizeof cfg_lon, "%s", v);
@@ -284,7 +285,7 @@ static int cfg_owned(const char *k)
         "reminder", "reminder_h", "reminder_m", "lat", "lon",
         "transit_key", "transit_from", "transit_to",
         "transit_start", "transit_end", "transit_lead", "rain_pct",
-        "hue_auto", "bl_auto", "theme", "sound_sync",
+        "hue_auto", "bl_auto", "theme", "sound_sync", "sound_vol",
     };
     for (unsigned i = 0; i < sizeof owned / sizeof owned[0]; i++)
         if (!strcmp(k, owned[i])) return 1;
@@ -324,13 +325,13 @@ static void cfg_save(void)
                "reminder=%d\nreminder_h=%d\nreminder_m=%d\nlat=%s\nlon=%s\n"
                "transit_key=%s\ntransit_from=%s\ntransit_to=%s\n"
                "transit_start=%02d:%02d\ntransit_end=%02d:%02d\ntransit_lead=%d\n"
-               "rain_pct=%d\nhue_auto=%d\nbl_auto=%d\ntheme=%s\nsound_sync=%d\n%s",
+               "rain_pct=%d\nhue_auto=%d\nbl_auto=%d\ntheme=%s\nsound_sync=%d\nsound_vol=%d\n%s",
             med_mask, cat_name, quiet_from, quiet_to, dim_pct, backlight_pct,
             reminder_on, reminder_h, reminder_m, cfg_lat, cfg_lon,
             cfg_tkey, cfg_tfrom, cfg_tto,
             transit_start / 60, transit_start % 60,
             transit_end / 60, transit_end % 60, transit_lead, rain_pct,
-            hue_auto, bl_auto, theme_dark ? "dark" : "light", sound_sync, keep);
+            hue_auto, bl_auto, theme_dark ? "dark" : "light", sound_sync, sound_vol, keep);
     fclose(f);
 }
 
@@ -843,7 +844,7 @@ static int  cal_y, cal_m;                                /* month the calendar s
 static lv_obj_t *rail_items[N_SCREENS], *rail_pill;
 static lv_obj_t *game_card[N_GAMES], *pad_dot[PADS], *lbl_pad[PADS], *lbl_pair;
 static int       game_pick;
-static lv_obj_t *spk_page, *spk_row[5], *spk_state[5], *spk_hint, *lbl_spk, *lbl_sync;
+static lv_obj_t *spk_page, *spk_row[5], *spk_state[5], *spk_hint, *lbl_spk, *lbl_sync, *lbl_vol;
 static time_t    pair_until;
 #define RAIL_ITEM_Y(i) (20 + (i) * 80)
 
@@ -2457,7 +2458,7 @@ static void pair_cb(lv_event_t *e)
 /* --- the speaker page, over the games menu ---------------------------
  * scripts/speaker.sh does the Bluetooth, which takes seconds; this follows
  * its file and leaves it orders in another. */
-#define SPK_ROWS 4
+#define SPK_ROWS 3
 #define SPK_H    96
 static struct { char mac[18], state[12], name[40]; } spk[SPK_ROWS];
 static char spk_try[18];                 /* asked to connect, answer still to come */
@@ -2491,6 +2492,14 @@ static void spk_close(void)
     if (!spk_page || lv_obj_has_flag(spk_page, LV_OBJ_FLAG_HIDDEN)) return;
     lv_obj_add_flag(spk_page, LV_OBJ_FLAG_HIDDEN);
     spk_send("stop", "");                /* searching makes the controllers lag */
+}
+static void spk_vol_cb(lv_event_t *e)
+{
+    sound_vol = (int)lv_slider_get_value(lv_event_get_target(e));
+    lv_label_set_text_fmt(lbl_vol, "%d%%", sound_vol);
+    if (lv_event_get_code(e) != LV_EVENT_RELEASED) return;
+    cfg_save();
+    sound_play(S_HIT, 0, 1);             /* this loud */
 }
 static void spk_sync_cb(lv_event_t *e)
 {
@@ -2566,6 +2575,22 @@ static void build_speaker(lv_obj_t *s)
         lv_obj_align(spk_state[i], LV_ALIGN_RIGHT_MID, -32, 0);
         lv_obj_add_flag(spk_row[i], LV_OBJ_FLAG_HIDDEN);
     }
+    lv_obj_t *vol = card(spk_page, 0, BODY_H - 2 * 96 - 12, BODY_W, 96);
+    lv_obj_align(text(vol, 0, 0, "Volume", &gb_b28, C_TEXT), LV_ALIGN_LEFT_MID, 32, 0);
+    lbl_vol = text(vol, 0, 0, "", &gb_b28, C_TEXT2);
+    lv_label_set_text_fmt(lbl_vol, "%d%%", sound_vol);
+    lv_obj_align(lbl_vol, LV_ALIGN_LEFT_MID, BODY_W - 110, 0);
+    lv_obj_t *sl = lv_slider_create(vol);
+    lv_obj_set_size(sl, BODY_W - 380, 12);
+    lv_obj_align(sl, LV_ALIGN_LEFT_MID, 220, 0);
+    lv_obj_set_style_pad_all(sl, 8, LV_PART_KNOB);
+    lv_obj_set_ext_click_area(sl, 36);   /* the height of the card: it is a thin line to hit */
+    lv_slider_set_range(sl, 0, 100);
+    lv_slider_set_value(sl, sound_vol, LV_ANIM_OFF);
+    lv_obj_add_event_cb(sl, spk_vol_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, spk_vol_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACC_FILL), LV_PART_INDICATOR);
+    slider_look(sl);
     /* The speaker says how late it plays, but not every one says it right. */
     lv_obj_t *sync = card(spk_page, 0, BODY_H - 96, BODY_W, 96);
     lbl_sync = text(sync, 32, 12, "", &gb_b28, C_TEXT);

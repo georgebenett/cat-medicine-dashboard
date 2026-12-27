@@ -211,6 +211,7 @@ transit_start=08:00    departure board window
 transit_end=09:30
 hue_bridge=            Hue bridge IP - not in the UI
 hue_key=               bridge application key, from ./scripts/hue.py --pair
+sound_vol=70           volume of the games, 0-100
 sound_sync=0           ms the games play earlier than the speaker says
 hue_auto=0             daylight curve - the button on the Lights screen
 hue_auto_room=Hallway  which room it steers
@@ -316,7 +317,8 @@ backing track that gets wilder with the rally and after a smash.
 A Bluetooth speaker plays about 0.3 s late, so Pong plays ahead: it works out what
 the ball is about to do and sends the sound early. Wall and paddle land on time; a
 smash follows the hit by a moment, as the button comes last, and a ball only just
-missed may still knock. If your speaker is off, *Games > Speaker* has *Earlier* and
+missed may still knock. The volume is in
+*Games > Speaker* too. If your speaker is off, *Games > Speaker* has *Earlier* and
 *Later*. A cable is another way out: `CAT_SOUND=plughw:Headphones` in `lvglapp.service`.
 
 A or Start opens the games from any screen, Start pauses, Select leaves.
