@@ -52,9 +52,10 @@ def scan():
 
 def name_of(ip):
     try:
-        return socket.gethostbyaddr(ip)[0].replace(',', ' ')
+        name = socket.gethostbyaddr(ip)[0].replace(',', ' ').strip('. ')
     except OSError:
-        return 'unnamed device'
+        name = ''
+    return name or 'unnamed device'          # the router calls some '.'
 
 
 def wifi():
