@@ -4,7 +4,8 @@ LVGL_DIR_NAME := lvgl
 CC  := gcc
 CXX := g++
 
-CFLAGS   := -O2 -Wall -Wno-unused-function -I$(LVGL_DIR) -I$(LVGL_DIR)/src
+# -iquote: as -I, src/sched.h would be served as the system's <sched.h>.
+CFLAGS   := -O2 -Wall -Wno-unused-function -I$(LVGL_DIR) -iquote $(LVGL_DIR)/src
 CXXFLAGS  = $(CFLAGS) -std=c++11
 LDFLAGS  := -lm -lpthread
 
@@ -55,6 +56,7 @@ test:
 	@$(CC) -Wall -Wextra -I. -o /tmp/touch_test tests/test_touch.c && /tmp/touch_test
 	@$(CC) -Wall -Wextra -I. -o /tmp/snow_test tests/test_snow.c -lm && /tmp/snow_test
 	@$(CC) -Wall -Wextra -I. -o /tmp/games_test tests/test_games.c src/pong_core.c -lm && /tmp/games_test
+	@$(CC) -Wall -Wextra -I. -o /tmp/sound_test tests/test_sound.c -lm && /tmp/sound_test
 	@python3 scripts/hue.py --selftest
 
 .PHONY: clean test

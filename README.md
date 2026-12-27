@@ -298,13 +298,20 @@ way - LVGL's built-in symbol font has no pill or cloud glyph.
 ![Games](docs/games.png)
 
 Made for two 8BitDo Lite 2 controllers, but any gamepad the kernel knows
-works. To pair: *Games > Pair controllers*, then set the switch on the pad to
+works. To pair: *Games > Controllers*, then set the switch on the pad to
 D and hold its pair button for 3 seconds. After that, pressing Home on the pad
 reconnects it. `scripts/pair-pads.sh` does the same from a shell.
 
 **Rumble** needs the switch on S, and those are paired through the USB cable:
 plug the pad into the Pi, run `sudo python3 scripts/pair-usb.py` and follow it.
 (Over D the Lite 2 has no rumble, and S would not pair over the air here.)
+
+**Sound** plays on a Bluetooth speaker. Hold the speaker's Bluetooth button until
+it blinks, open *Games > Speaker* and tap its name; a chime says it works. It is
+remembered: later, switch it on, and if it does not connect by itself, tap it
+there again. Pong has its own sounds; the countdown and the result sound in every
+game. A Bluetooth speaker always plays a little late (0.1-0.3 s). For none of that,
+use a cable: `CAT_SOUND=plughw:Headphones` in `lvglapp.service`.
 
 A or Start opens the games from any screen, Start pauses, Select leaves.
 A due dose still shows during a game, once a minute. *How to play* on a game's
@@ -336,6 +343,9 @@ it has your guests' names in it.
   changed; a full redraw every step would be far too slow here.
 - The main loop runs once per refresh of the panel (60 Hz), and every
   animation moves with it. A frame that takes over 16 ms misses its turn.
+- `src/sound.c` makes the sounds in its own thread and hands them to `aplay` and
+  bluez-alsa (`deploy.sh` installs it); the notes are in `src/sound_mix.h`.
+  `scripts/speaker.sh` searches, pairs and connects.
 - `src/pong_core.c` is Pong's rules and `src/scores.h` the leaderboard's file.
   Neither knows about LVGL, so `make test` plays 300 matches.
 - `src/tetris_engine.c` is the Dual Pro remote's, unchanged.
@@ -556,6 +566,7 @@ Debug knobs, no rebuild needed:
 | `CAT_SCREEN=0`..`5` | open on Today / Calendar / Lights / Vacuum / Settings / Games (returns home after 30s idle) |
 | `CAT_POPUP=1` | open the Log event sheet |
 | `CAT_TOAST="text"` | pin a toast up |
+| `CAT_SOUND=device` | play on this ALSA device instead of the Bluetooth speaker |
 | `TOUCH_DEBUG=1` | touch coordinates to stderr |
 | `TOUCH_CURSOR=1` | draw a red dot at the pointer |
 | `TOUCH_SWAP` / `TOUCH_INVX` / `TOUCH_INVY` | calibration for a differently-mounted panel |

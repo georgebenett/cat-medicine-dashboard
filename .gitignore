@@ -20,6 +20,12 @@ hue.txt
 hue.cmd
 hue_manual.txt
 
+# the Speaker page and scripts/speaker.sh talk through these
+speaker.txt
+speaker.tmp
+speaker.cmd
+speaker.cmd.tmp
+
 # her photos - 6MB of binaries, re-exported whenever the card geometry
 # changes, and regenerable from the originals. Copied over with scp.
 photos/

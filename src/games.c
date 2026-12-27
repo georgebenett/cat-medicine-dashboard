@@ -6,6 +6,7 @@
 #include "pads.h"
 #include "pong_core.h"
 #include "scores.h"
+#include "sound.h"
 #include "tetris_engine.h"
 #include "ui.h"
 #include <math.h>
@@ -492,6 +493,10 @@ static void pong_show_events(void)
     for (int i = 0; i < pg.n_ev; i++) {
         int p = pg.ev[i].p;
         float x = pg.ev[i].x, y = pg.ev[i].y;
+        static const int SND[N_PE] = { [PE_HIT] = S_HIT, [PE_SMASH] = S_SMASH, [PE_SAVE] = S_SAVE, [PE_GOAL] = S_GOAL, [PE_ORB] = S_ORB,
+                                       [PE_BLOCK] = S_BLOCK, [PE_WALL] = S_WALL, [PE_SUPER] = S_SUPER, [PE_READY] = S_READY };
+        /* From the side it happened on, and a plain hit climbs with the rally. */
+        sound_play(SND[pg.ev[i].type], (x / 640 - 1) * 0.6f, pg.ev[i].type == PE_HIT ? 1 + 0.03f * LV_MIN(pg.rally, 20) : 1);
         switch (pg.ev[i].type) {
         case PE_HIT:
             burst(x, y, 4, 0.25f, P_COL[p]);
@@ -1186,6 +1191,7 @@ static void round_over(void)
         else snprintf(sub, sizeof sub, "To beat: %ld by %s", b.pts, b.name);
     }
     winner = w;
+    sound_play(w >= np ? S_LOSE : S_WIN, 0, 1);
     if (game == G_PONG) put(lbl_mid, "");
     set_state(OVER);
     int sign = 0;
@@ -1297,11 +1303,13 @@ void games_tick(void)
     if (state == COUNT) {
         static const char *N[] = { "3", "2", "1" };
         if (state_ms < 1800) {
+            if (state_ms == dt || state_ms / 600 != (state_ms - dt) / 600) sound_play(S_COUNT, 0, 1);
             put(lbl_count, N[state_ms / 600]);
             lv_obj_clear_flag(lbl_count, LV_OBJ_FLAG_HIDDEN);
             return;
         }
         lv_obj_add_flag(lbl_count, LV_OBJ_FLAG_HIDDEN);
+        sound_play(S_GO, 0, 1);
         for (int p = 0; p < PADS; p++) pads_taps(p);
         set_state(PLAY);
     }

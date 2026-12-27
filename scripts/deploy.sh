@@ -17,6 +17,16 @@ fi
 # stop below swallows that, so the deploy would "succeed" having done nothing.
 sudo -v || { echo "deploy needs sudo - run this from a terminal on the Pi"; exit 1; }
 
+# Sound on a Bluetooth speaker. Its other half plays a phone on the Pi: not wanted.
+# Not fatal either: without it everything works, silently.
+if ! command -v bluealsa >/dev/null; then
+    if sudo apt-get install -y --no-install-recommends bluez-alsa-utils libasound2-plugin-bluez; then
+        sudo systemctl disable --now bluealsa-aplay 2>/dev/null || true
+    else
+        echo "WARNING: could not install bluez-alsa. No sound until the next deploy."
+    fi
+fi
+
 # Stop BEFORE building, for two reasons: the linker cannot write `app` while
 # that file is being executed (ETXTBSY), and strays fight over /dev/fb0.
 # Also before touching the unit: systemd refuses to enable a real unit while

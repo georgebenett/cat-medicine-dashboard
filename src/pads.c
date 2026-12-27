@@ -49,7 +49,7 @@ static int raw_of(int evdev)
     for (struct dirent *e; fd < 0 && (e = readdir(d));)
         if (!strncmp(e->d_name, "hidraw", 6)) {
             snprintf(path, sizeof path, "/dev/%s", e->d_name);
-            fd = open(path, O_WRONLY | O_NONBLOCK);
+            fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
         }
     closedir(d);
     return fd;
@@ -78,8 +78,8 @@ static void look_for_pads(void)
         unsigned char key[KEY_MAX / 8 + 1] = { 0 };
         struct input_absinfo ax, ay;
         snprintf(path, sizeof path, "/dev/input/event%d", i);
-        int fd = open(path, O_RDWR | O_NONBLOCK);    /* writing is only for the rumble */
-        if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK);
+        int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);    /* writing is only for the rumble */
+        if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         /* The buttons tell a pad from the touch panel, a keyboard, or the
          * motion sensor that hid-nintendo adds as a second device. */

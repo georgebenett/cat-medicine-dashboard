@@ -16,6 +16,7 @@
 #include "splash_wave.h"
 #include "games.h"
 #include "pads.h"
+#include "sound.h"
 #include "snow.h"
 
 /* The remote's type: Satoshi Black (b) for titles and buttons, Satoshi Regular
@@ -841,6 +842,7 @@ static int  cal_y, cal_m;                                /* month the calendar s
 static lv_obj_t *rail_items[N_SCREENS], *rail_pill;
 static lv_obj_t *game_card[N_GAMES], *pad_dot[PADS], *lbl_pad[PADS], *lbl_pair;
 static int       game_pick;
+static lv_obj_t *spk_page, *spk_row[5], *spk_state[5], *spk_hint, *lbl_spk;
 static time_t    pair_until;
 #define RAIL_ITEM_Y(i) (20 + (i) * 80)
 
@@ -1113,6 +1115,8 @@ static void refresh(void);
 static void event_cb(lv_event_t *e);
 static void refresh_clean(void);
 static void refresh_games(void);
+static void refresh_speaker(void);
+static void spk_close(void);
 
 /* --- events --------------------------------------------------------- */
 
@@ -1161,6 +1165,7 @@ static void show_screen(int i)
 {
     if (away) i = 2;                 /* away mode: the lights are the only screen */
     if (i != 5) games_stop();
+    spk_close();
     cur_screen = i;
     if (vac_sheet) lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
     if (pop_event) lv_obj_add_flag(pop_event, LV_OBJ_FLAG_HIDDEN);
@@ -2448,6 +2453,116 @@ static void pair_cb(lv_event_t *e)
     refresh_games();
 }
 
+/* --- the speaker page, over the games menu ---------------------------
+ * scripts/speaker.sh does the Bluetooth, which takes seconds; this follows
+ * its file and leaves it orders in another. */
+#define SPK_ROWS 5
+#define SPK_H    96
+static struct { char mac[18], state[12], name[40]; } spk[SPK_ROWS];
+static char spk_try[18];                 /* asked to connect, answer still to come */
+
+static void spk_send(const char *verb, const char *mac)
+{
+    FILE *f = fopen("speaker.cmd.tmp", "w");
+    if (!f) { perror("speaker.cmd"); return; }
+    fprintf(f, "%s %s\n", verb, mac);
+    fclose(f);
+    if (rename("speaker.cmd.tmp", "speaker.cmd")) perror("speaker.cmd");
+}
+static void spk_run(void) { if (system("scripts/speaker.sh 60 &")) toast("Could not search"); }
+static void spk_search_cb(lv_event_t *e)
+{
+    (void)e;
+    unlink("speaker.cmd");
+    spk_run();
+    lv_label_set_text(lbl_spk, "Searching...");
+}
+static void spk_open_cb(lv_event_t *e)
+{
+    unlink("speaker.txt");
+    spk_try[0] = 0;
+    lv_obj_clear_flag(spk_page, LV_OBJ_FLAG_HIDDEN);
+    refresh_speaker();
+    spk_search_cb(e);
+}
+static void spk_close(void)
+{
+    if (!spk_page || lv_obj_has_flag(spk_page, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_add_flag(spk_page, LV_OBJ_FLAG_HIDDEN);
+    spk_send("stop", "");                /* searching makes the controllers lag */
+}
+static void spk_close_cb(lv_event_t *e) { (void)e; spk_close(); }
+static void spk_row_cb(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e), off = !strcmp(spk[i].state, "connected");
+    if (spk_try[0]) return;
+    if (!off) snprintf(spk_try, sizeof spk_try, "%s", spk[i].mac);
+    spk_send(off ? "disconnect" : "connect", spk[i].mac);
+    spk_run();                           /* does nothing if it is still searching */
+    lv_label_set_text(spk_state[i], off ? "Disconnecting..." : "Connecting...");
+}
+
+static void refresh_speaker(void)
+{
+    char line[120], word[12] = "", mac[18] = "";
+    int n = 0;
+    if (lv_obj_has_flag(spk_page, LV_OBJ_FLAG_HIDDEN)) return;
+    FILE *f = fopen("speaker.txt", "r");
+    if (f && fgets(line, sizeof line, f)) sscanf(line, "%11s %17s", word, mac);
+    while (f && n < SPK_ROWS && fgets(line, sizeof line, f))
+        if (sscanf(line, "%17s %11s %39[^\n]", spk[n].mac, spk[n].state, spk[n].name) == 3) n++;
+    if (f) fclose(f);
+
+    int busy = !strcmp(word, "busy"), idle = !strcmp(word, "idle"), any = 0;
+    for (int i = 0; i < SPK_ROWS; i++) {
+        if (i >= n) { lv_obj_add_flag(spk_row[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        int on = !strcmp(spk[i].state, "connected"), mine = !strcmp(spk[i].mac, spk_try);
+        any |= on;
+        if (mine && on && !busy) {
+            char m[80];
+            snprintf(m, sizeof m, "%s is connected", spk[i].name);
+            toast(m);
+            sound_hello();
+            spk_try[0] = mine = 0;
+        }
+        lv_label_set_text(lv_obj_get_child(spk_row[i], 0), spk[i].name);
+        lv_label_set_text(spk_state[i], mine ? "Connecting..." : on ? "Connected" :
+                          !strcmp(spk[i].state, "paired") ? "Tap to connect" : "Tap to pair");
+        lv_obj_set_style_text_color(spk_state[i], lv_color_hex(on ? C_OK_TEXT : C_TEXT2), 0);
+        lv_obj_clear_flag(spk_row[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!strcmp(word, "failed") && !strcmp(mac, spk_try)) {
+        spk_try[0] = 0;
+        toast("Could not connect. Is it on, and in pairing mode?");
+    }
+    if (!strcmp(word, "missing")) { lv_label_set_text(lbl_spk, "Not installed: run scripts/deploy.sh on the Pi"); return; }
+    if (word[0]) lv_label_set_text(lbl_spk, busy ? "Connecting..." : any ? "Tap the speaker to disconnect it" : idle ? "Not connected" : "Searching...");
+    if (n) lv_obj_add_flag(spk_hint, LV_OBJ_FLAG_HIDDEN);
+    else   lv_obj_clear_flag(spk_hint, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void build_speaker(lv_obj_t *s)
+{
+    spk_page = box(s, 0, 0, BODY_W, BODY_H, C_BG, 0);
+    lv_obj_t *bar = card(spk_page, 0, 0, BODY_W, 96);
+    text(bar, 32, 12, "Bluetooth speaker", &gb_b32, C_TEXT);
+    lbl_spk = text(bar, 32, 54, "", &gb_r24, C_TEXT2);
+    lv_obj_align(vac_button(bar, 0, 0, 200, 72, C_BORDER_ST, "Close", spk_close_cb, 0, NULL), LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_obj_align(vac_button(bar, 0, 0, 230, 72, C_BORDER_ST, "Search again", spk_search_cb, 0, NULL), LV_ALIGN_RIGHT_MID, -224, 0);
+    for (int i = 0; i < SPK_ROWS; i++) {
+        lv_obj_t *l;
+        spk_row[i] = vac_button(spk_page, 0, 96 + CARD_GAP + i * (SPK_H + 12), BODY_W, SPK_H, C_SURF1, "", spk_row_cb, i, &l);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 32, 0);
+        spk_state[i] = text(spk_row[i], 0, 0, "", &gb_r24, C_TEXT2);
+        lv_obj_align(spk_state[i], LV_ALIGN_RIGHT_MID, -32, 0);
+        lv_obj_add_flag(spk_row[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    spk_hint = text(spk_page, 0, 0, "Put the speaker in pairing mode:\nhold its Bluetooth button until it blinks.", &gb_b28, C_TEXT2);
+    lv_obj_set_style_text_align(spk_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(spk_hint, LV_ALIGN_CENTER, 0, 40);
+    lv_obj_add_flag(spk_page, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void build_games(lv_obj_t *s)
 {
     lv_obj_t *bar = card(s, 0, 0, BODY_W, 96);
@@ -2459,10 +2574,12 @@ static void build_games(lv_obj_t *s)
         lbl_pad[p] = text(bar, 0, 0, "", &gb_r24, C_TEXT);
         lv_obj_align(lbl_pad[p], LV_ALIGN_LEFT_MID, 204 + p * 220, 0);
     }
-    lv_obj_align(vac_button(bar, 0, 0, 250, 72, C_BORDER_ST, "", pair_cb, 0, &lbl_pair),
+    lv_obj_align(vac_button(bar, 0, 0, 190, 72, C_BORDER_ST, "", pair_cb, 0, &lbl_pair),
                  LV_ALIGN_RIGHT_MID, -12, 0);
-    lv_obj_align(vac_button(bar, 0, 0, 230, 72, C_BORDER_ST, "Leaderboard", board_cb, 0, NULL),
-                 LV_ALIGN_RIGHT_MID, -274, 0);
+    lv_obj_align(vac_button(bar, 0, 0, 190, 72, C_BORDER_ST, LV_SYMBOL_BLUETOOTH "  Speaker", spk_open_cb, 0, NULL),
+                 LV_ALIGN_RIGHT_MID, -212, 0);
+    lv_obj_align(vac_button(bar, 0, 0, 206, 72, C_BORDER_ST, "Leaderboard", board_cb, 0, NULL),
+                 LV_ALIGN_RIGHT_MID, -412, 0);
 
     static const struct { const char *name, *how; } G[N_GAMES] = {
         { "Snake",  "Most apples in 2 minutes wins. Crashing costs you two." },
@@ -2499,6 +2616,7 @@ static void build_games(lv_obj_t *s)
         lv_obj_clear_flag(box(art[ART[k].g], ART[k].x, ART[k].y, ART[k].w, ART[k].h, ART[k].col, ART[k].r),
                           LV_OBJ_FLAG_CLICKABLE);
     game_pick_show(game_pick);
+    build_speaker(s);
     refresh_games();
 }
 
@@ -2510,7 +2628,8 @@ static void refresh_games(void)
         lv_obj_set_style_text_color(lbl_pad[p], lv_color_hex(on ? C_TEXT : C_MUTED), 0);
         lv_label_set_text_fmt(lbl_pad[p], on ? "Player %d ready" : "Controller %d off", p + 1);
     }
-    lv_label_set_text(lbl_pair, time(NULL) < pair_until ? "Searching..." : "Pair controllers");
+    lv_label_set_text(lbl_pair, time(NULL) < pair_until ? "Searching..." : "Controllers");
+    refresh_speaker();
 }
 
 /* Every pass: the menu from a controller, and from any other screen A or
@@ -2524,6 +2643,10 @@ static void pads_menu(void)
     if (!t || away) return;
     if (cur_screen != 5) {
         if (t & (P_A | P_START)) { ui_promo(0); show_screen(5); }
+        return;
+    }
+    if (!lv_obj_has_flag(spk_page, LV_OBJ_FLAG_HIDDEN)) {      /* the page is for fingers; a button leaves it */
+        if (t & (P_A | P_START | P_MENU)) spk_close();
         return;
     }
     if (t & P_LEFT)  game_pick_show((game_pick + N_GAMES - 1) % N_GAMES);
@@ -3000,6 +3123,7 @@ void ui_tick(void)
     backlight_ramp();                        /* every pass: this is the fade */
     pads_menu();
     games_tick();
+    sound_want(cur_screen == 5);
 
     /* The rail's edge strip lies over everything, so a game puts it away. */
     static int playing;
