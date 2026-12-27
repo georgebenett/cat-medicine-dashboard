@@ -34,6 +34,7 @@ LV_FONT_DECLARE(gb_num120);
 LV_FONT_DECLARE(gb_pad);      /* one glyph: a gamepad */
 #define SYM_PAD "\xEF\x84\x9B"
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -509,14 +510,25 @@ static time_t room_pending[MAX_ROOMS];
 
 static int away;                    /* guest mode, decided by away_apply() */
 
-/* What guests did, for scripts/guest.py: "epoch,light|clean|vacuum|switch". */
-static void guest_log(const char *what)
+/* What guests did: logged for the 21:00 count as "epoch,kind,text", and the
+ * text sent to the phone there and then. kind: light|clean|vacuum|switch. */
+static void guest_log(const char *kind, const char *fmt, ...)
 {
     if (!away) return;
+    char msg[96];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    for (char *p = msg; *p; p++) if (*p == '\'') *p = ' ';   /* quoted for the shell below */
+
     FILE *f = fopen("activity.csv", "a");
-    if (!f) { perror("activity.csv"); return; }
-    fprintf(f, "%ld,%s\n", (long)time(NULL), what);
-    fclose(f);
+    if (f) { fprintf(f, "%ld,%s,%s\n", (long)time(NULL), kind, msg); fclose(f); }
+    else   perror("activity.csv");
+
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "python3 scripts/guest.py --send '%s' &", msg);
+    if (system(cmd)) perror("guest.py --send");
 }
 
 static void hue_load(void)
@@ -586,7 +598,8 @@ static void hue_load(void)
     /* A panel tap changes rooms[] before this runs, so a difference here
      * came from a wall switch or the Hue app. */
     for (int i = 0; i < n_rooms && i < n_keep; i++)
-        if (rooms[i].on != keep[i].on) guest_log("switch");
+        if (rooms[i].on != keep[i].on)
+            guest_log("switch", "%s %s (switch or app)", rooms[i].name, rooms[i].on ? "on" : "off");
 }
 
 /* The bridge is on the LAN, but the round trip still runs through a file
@@ -600,7 +613,8 @@ static void hue_send(int idx)
     fprintf(f, "set %d %d %d %d\n", idx, rooms[idx].on, rooms[idx].bri, rooms[idx].mirek);
     fclose(f);
     room_pending[idx] = time(NULL) + HUE_PENDING_SECS;
-    guest_log("light");
+    if (rooms[idx].on) guest_log("light", "%s on, %d%%", rooms[idx].name, rooms[idx].bri);
+    else               guest_log("light", "%s off", rooms[idx].name);
 }
 
 static int hue_ok(void) { return hue_updated && (long)time(NULL) - hue_updated < 30; }
@@ -648,13 +662,15 @@ static void vac_load(void)
 
 static int vac_ok(void) { return vac_updated && (long)time(NULL) - vac_updated < 30; }
 
+static lv_obj_t *lbl_vac_sheet;
 static void vac_send(const char *line, const char *hold)
 {
     FILE *f = fopen(env_or("CAT_ROBOROCK_CMD", "roborock.cmd"), "a");
     if (!f) return;
     fprintf(f, "%s\n", line);
     fclose(f);
-    guest_log(strncmp(line, "clean", 5) ? "vacuum" : "clean");
+    int clean = !strncmp(line, "clean", 5);      /* the open sheet's title says what */
+    guest_log(clean ? "clean" : "vacuum", "Vacuum: %s", clean ? lv_label_get_text(lbl_vac_sheet) : hold);
     snprintf(vac_hold_word, sizeof vac_hold_word, "%s", hold);
     vac_hold_until = time(NULL) + 8;
 }
@@ -897,7 +913,7 @@ static struct {
 } room_row[MAX_ROOMS];
 static lv_obj_t *lbl_hue_none, *btn_auto, *lbl_auto;
 static lv_obj_t *lbl_vac_state, *lbl_vac_batt, *vac_btn[MAX_CLEAN], *vac_all, *vac_stop, *vac_dock;
-static lv_obj_t *vac_sheet, *lbl_vac_sheet, *vac_opt[3][4];
+static lv_obj_t *vac_sheet, *vac_opt[3][4];
 static int       laid_out_rooms = -1;   /* card geometry is sized to which rooms show */
 static time_t    toast_until;
 static int       blink_on;
@@ -3263,7 +3279,7 @@ void ui_tick(void)
     dimmed = sched_in_window(t.tm_hour * 60 + t.tm_min, quiet_from * 60, quiet_to * 60);
     /* Auto mode needs the lamp's state wherever we are, not only while the
      * Lights screen is up. */
-    if (bl_auto && cur_screen != 2) hue_load();
+    if ((bl_auto || away) && cur_screen != 2) hue_load();
     bl_want = backlight_target(&t);
     if (bl_now < 0) { bl_now = bl_want; ui_backlight_set_raw(bl_now); }
 
@@ -3279,7 +3295,7 @@ void ui_tick(void)
         last_min = t.tm_min;
         if (away && t.tm_hour == 21 && !t.tm_min && system("python3 scripts/guest.py &"))
             perror("guest.py");
-        if (away && t.tm_min % 5 == 0 && system("python3 scripts/guest.py --wifi &"))
+        if (away && system("nice python3 scripts/guest.py --wifi &"))
             perror("guest.py --wifi");
         if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
         if (cur_screen == 4) refresh_settings(&t);

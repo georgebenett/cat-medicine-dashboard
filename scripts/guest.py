@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Guest mode's phone messages, via ntfy.sh. ui.c runs both:
 
-  guest.py          at 21:00, the last 24 h. No message at all means the
-                    panel or the wifi is down.
-  guest.py --wifi   every 5 minutes, names any device not seen before
+  guest.py             at 21:00, the last 24 h. No message at all means the
+                       panel or the wifi is down.
+  guest.py --send TEXT on every light or vacuum action, as it happens
+  guest.py --wifi      every minute, names any device not seen before
 
 They go to the topic in cat_cfg.txt (ntfy_topic=...). The topic name is the
 only thing keeping them private, so make it long and random.
@@ -94,9 +95,9 @@ def send(text):
 def summary(lines, devices, now):
     n = collections.Counter()
     for line in lines:
-        when, _, what = line.strip().partition(',')
-        if when.isdigit() and now - 86400 < int(when) <= now:
-            n[what] += 1
+        f = line.strip().split(',')               # epoch,kind,text
+        if len(f) > 1 and f[0].isdigit() and now - 86400 < int(f[0]) <= now:
+            n[f[1]] += 1
     names = [name for _, when, name in devices if now - 86400 < int(when) <= now]
     out = []
     if n:
@@ -107,30 +108,35 @@ def summary(lines, devices, now):
     return ' '.join(out) or 'No activity in the last 24 h.'
 
 
+def deliver(text, tries, wait):
+    for attempt in range(tries):          # the wifi drops
+        if send(text):
+            return
+        if attempt < tries - 1:
+            time.sleep(wait)
+    sys.exit(1)
+
+
 def main():
     try:
         with open('activity.csv') as f:
             lines = f.readlines()
     except OSError:
         lines = []
-    text = summary(lines, known(), time.time())
-    for attempt in range(6):          # the wifi drops; try for an hour
-        if send(text):
-            return
-        if attempt < 5:
-            time.sleep(600)
-    sys.exit(1)
+    deliver(summary(lines, known(), time.time()), 6, 600)    # keep trying for an hour
 
 
 if __name__ == '__main__':
     if '--selftest' in sys.argv:
         assert summary([], [['aa', '0', 'mine']], 100000) == 'No activity in the last 24 h.'
-        got = summary(['90000,light\n', '90001,clean', '90002,vacuum', '90003,switch', '1,light', 'junk'],
+        got = summary(['90000,light,Hallway on, 80%\n', '90001,clean,x', '90002,vacuum,x', '90003,switch,x', '1,light,x', 'junk'],
                       [['aa', '0', 'mine'], ['bb', '90000', 'Annas-iPhone']], 100000)
         assert got == ('Last 24 h on the panel: lights 1, cleaning 2. Lights switched elsewhere: 1. '
                        'New on the Wi-Fi: Annas-iPhone.'), got
         assert neighbours('1.2.3.4 dev wlan0 lladdr aa:bb STALE\n1.2.3.5 dev wlan0 FAILED') == {'aa:bb': '1.2.3.4'}
         print('guest: ok')
+    elif sys.argv[1:2] == ['--send']:
+        deliver(' '.join(sys.argv[2:]), 5, 30)
     elif '--wifi' in sys.argv:
         wifi()
     else:
