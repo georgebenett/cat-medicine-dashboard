@@ -184,10 +184,10 @@ def hhmm(s, dflt):
 
 
 def away():
-    """31 Dec - 6 Feb the panel is manual lights only: same window as ui.c.
+    """31 Dec - 6 Feb is guest mode, lights are manual only: same window as ui.c.
     hue_auto stays set in cat_cfg.txt, so the curve resumes on its own after.
-    CAT_AWAY=1 forces it, to preview."""
-    return bool(os.environ.get('CAT_AWAY')) or '2026-12-31' <= datetime.now().strftime('%Y-%m-%d') <= '2027-02-06'
+    A guest_mode file (or CAT_AWAY=1) forces it, to try it."""
+    return bool(os.environ.get('CAT_AWAY')) or os.path.exists('guest_mode') or '2026-12-31' <= datetime.now().strftime('%Y-%m-%d') <= '2027-02-06'
 
 
 def auto_cfg():

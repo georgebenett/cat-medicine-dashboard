@@ -13,6 +13,8 @@ cat_log.csv
 scores.csv
 pong_tune.txt
 pong_tune.txt.tmp
+activity.csv
+guest_mode
 cat_cfg.txt
 
 # written by the timers / hue daemon, regenerated on every run

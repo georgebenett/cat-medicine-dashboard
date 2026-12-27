@@ -598,3 +598,14 @@ MIT. The photos of Kim are not included. Exceptions:
 - `src/gb_r*.c`, `src/gb_b*.c` and `src/gb_mark.c` are rendered from Satoshi
   (Indian Type Foundry), ITF Free Font License.
 - `src/gb_num*.c` are rendered from Bebas Neue (Dharma Type), SIL OFL 1.1.
+
+## Guest mode
+
+From 31 Dec to 6 Feb the panel shows only two tabs: the hallway and living room
+lights, and the vacuum. To try it any other day, `touch guest_mode` in the
+project folder on the Pi; `rm guest_mode` goes back. No restart needed.
+
+Taps and light switches are logged to `activity.csv` (backed up with the cat
+log). At 21:00 `scripts/guest.py` sends the counts to the
+[ntfy](https://ntfy.sh) topic in `cat_cfg.txt` (`ntfy_topic=`). Subscribe to
+that topic in the ntfy app. No message means the panel or the wifi is down.

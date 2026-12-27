@@ -58,5 +58,6 @@ test:
 	@$(CC) -Wall -Wextra -I. -o /tmp/games_test tests/test_games.c src/pong_core.c -lm && /tmp/games_test
 	@$(CC) -Wall -Wextra -I. -o /tmp/sound_test tests/test_sound.c -lm && /tmp/sound_test
 	@python3 scripts/hue.py --selftest
+	@python3 scripts/guest.py --selftest
 
 .PHONY: clean test

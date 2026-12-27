@@ -96,6 +96,8 @@ static int theme_dark;
  * the body grows the cards rather than opening one large hole above the
  * week strip. */
 #define CARD_GAP  16
+#define GUEST_TAB_H 80
+#define GUEST_H   (BODY_H - GUEST_TAB_H - CARD_GAP)   /* what is left above the tabs */
 /* The stack sums to exactly BODY_H - change one and change another. The
  * clock takes the space: at arm's length across a room the time is the
  * thing being read, and 40px was not carrying that far. */
@@ -504,6 +506,18 @@ static uint32_t mirek_color(int mirek)
 #define HUE_PENDING_SECS 4
 static time_t room_pending[MAX_ROOMS];
 
+static int away;                    /* guest mode, decided by away_apply() */
+
+/* What guests did, for scripts/guest.py: "epoch,light|clean|vacuum|switch". */
+static void guest_log(const char *what)
+{
+    if (!away) return;
+    FILE *f = fopen("activity.csv", "a");
+    if (!f) { perror("activity.csv"); return; }
+    fprintf(f, "%ld,%s\n", (long)time(NULL), what);
+    fclose(f);
+}
+
 static void hue_load(void)
 {
     struct { int on, bri, mirek; } keep[MAX_ROOMS];
@@ -567,6 +581,11 @@ static void hue_load(void)
         rooms[i].bri = keep[i].bri;
         rooms[i].mirek = keep[i].mirek;
     }
+
+    /* A panel tap changes rooms[] before this runs, so a difference here
+     * came from a wall switch or the Hue app. */
+    for (int i = 0; i < n_rooms && i < n_keep; i++)
+        if (rooms[i].on != keep[i].on) guest_log("switch");
 }
 
 /* The bridge is on the LAN, but the round trip still runs through a file
@@ -580,6 +599,7 @@ static void hue_send(int idx)
     fprintf(f, "set %d %d %d %d\n", idx, rooms[idx].on, rooms[idx].bri, rooms[idx].mirek);
     fclose(f);
     room_pending[idx] = time(NULL) + HUE_PENDING_SECS;
+    guest_log("light");
 }
 
 static int hue_ok(void) { return hue_updated && (long)time(NULL) - hue_updated < 30; }
@@ -630,6 +650,7 @@ static void vac_send(const char *line, const char *hold)
     if (!f) return;
     fprintf(f, "%s\n", line);
     fclose(f);
+    guest_log(strncmp(line, "clean", 5) ? "vacuum" : "clean");
     snprintf(vac_hold_word, sizeof vac_hold_word, "%s", hold);
     vac_hold_until = time(NULL) + 8;
 }
@@ -738,14 +759,13 @@ static struct tm now_tm(void) { time_t n = time(NULL); return *localtime(&n); }
 static long evt_day(const evt_t *e) { return sched_day_num(e->y, e->mo, e->d); }
 static long today_num(void) { struct tm t = now_tm(); return sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday); }
 
-/* Away mode: 31 Dec - 6 Feb the panel is only a light switch for the
- * hallway and living room. Decided from the date on every midnight, so
- * nothing needs arming. CAT_AWAY=1 forces it on, to look at it.
- * ponytail: dates hardcoded like the countdown, move to cat_cfg.txt next trip. */
-static int away;
+/* Guest mode ("away"): 31 Dec - 6 Feb the panel is only the hallway and
+ * living room lights and the vacuum. Decided from the date, so nothing needs
+ * arming. A file called guest_mode (or CAT_AWAY=1) forces it on, to try it.
+ * ponytail: dates hardcoded here and in hue.py, move to cat_cfg.txt next trip. */
 static int away_now(void)
 {
-    if (getenv("CAT_AWAY")) return 1;
+    if (getenv("CAT_AWAY") || !access("guest_mode", F_OK)) return 1;
     long dn = today_num();
     return dn >= sched_day_num(2026, 12, 31) && dn <= sched_day_num(2027, 2, 6);
 }
@@ -856,6 +876,7 @@ typedef struct { lv_obj_t *cell, *num, *dots, *dot[2]; } daycell_t;
 
 static lv_obj_t *lbl_home_day, *lbl_status, *week_wd[7];
 static lv_obj_t *lbl_week_no, *lbl_home_clock, *pop_event;
+static lv_obj_t *guest_tab[2];
 static lv_obj_t *lbl_home_date, *wx_img, *lbl_wx_temp, *lbl_wx_desc, *lbl_wx_hilo, *lbl_wx_rain;
 static lv_obj_t *card_vac, *lbl_vac[4];
 static lv_obj_t *card_week, *card_transit, *lbl_trip[SHOW_TRIPS];
@@ -1165,7 +1186,7 @@ static void edge_click_cb(lv_event_t *e)
 
 static void show_screen(int i)
 {
-    if (away) i = 2;                 /* away mode: the lights are the only screen */
+    if (away && i != 3) i = 2;       /* guest mode: lights and vacuum only */
     if (i != 5) games_stop();
     spk_close();
     cur_screen = i;
@@ -1179,6 +1200,11 @@ static void show_screen(int i)
     }
     /* The pill slides to the pick, as the website's nav does, and only then does
      * the rail leave: picking a screen is the end of what it is for. */
+    for (int k = 0; k < 2; k++) {
+        int sel = i == 2 + k;
+        lv_obj_set_style_bg_color(guest_tab[k], lv_color_hex(sel ? C_SEL : C_BORDER_ST), 0);
+        lv_obj_set_style_text_color(guest_tab[k], lv_color_hex(sel ? C_SEL_ON : C_TEXT2), 0);
+    }
     glide(rail_pill, move_y, lv_obj_get_y(rail_pill), RAIL_ITEM_Y(i), 400, 0, NULL);
     rail_hide_after(350);
     refresh();
@@ -2179,7 +2205,7 @@ static void refresh_lights(void)
     /* Cards divide the body evenly, so the screen is full whether the
      * bridge reports one room or four. Only redone when the count moves. */
     if (sig != laid_out_rooms) {
-        int h = ((away ? BODY_H : LIGHTS_H) - (nv - 1) * CARD_GAP) / nv;   /* no auto bar when away */
+        int h = ((away ? GUEST_H : LIGHTS_H) - (nv - 1) * CARD_GAP) / nv;   /* no auto bar when away */
         for (int i = 0; i < MAX_ROOMS; i++) {
             if (i < n_rooms && slot[i] >= 0) {
                 lv_obj_set_size(room_row[i].card, BODY_W, h);
@@ -2319,7 +2345,6 @@ static void vac_dock_cb(lv_event_t *e) { (void)e; vac_send("dock", "Returning");
 #define VAC_BAR_H   96
 #define VAC_BTN_H   88
 #define VAC_GRID_Y  (VAC_BAR_H + CARD_GAP)
-#define VAC_GRID_H  (BODY_H - VAC_GRID_Y - VAC_BTN_H - CARD_GAP)
 
 lv_obj_t *vac_button(lv_obj_t *s, int x, int y, int w, int h, uint32_t bg,
                      const char *txt, lv_event_cb_t cb, int i, lv_obj_t **lbl)
@@ -2401,7 +2426,11 @@ static void refresh_clean(void)
     else      lv_label_set_text(lbl_vac_batt, "");
 
     int w = (BODY_W - CARD_GAP) / 2, rows = n_clean ? (n_clean + 1) / 2 : 1;
-    int h = (VAC_GRID_H - (rows - 1) * CARD_GAP) / rows;
+    int vh = away ? GUEST_H : BODY_H;          /* guest tabs sit underneath */
+    int h = (vh - VAC_GRID_Y - VAC_BTN_H - CARD_GAP - (rows - 1) * CARD_GAP) / rows;
+    lv_obj_set_y(vac_all,  vh - VAC_BTN_H);
+    lv_obj_set_y(vac_stop, vh - VAC_BTN_H);
+    lv_obj_set_y(vac_dock, vh - VAC_BTN_H);
     for (int i = 0; i < MAX_CLEAN; i++) {
         if (i >= n_clean) { lv_obj_add_flag(vac_btn[i], LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_set_size(vac_btn[i], i == n_clean - 1 && i % 2 == 0 ? BODY_W : w, h);
@@ -3056,6 +3085,10 @@ static void away_apply(void)
     away = a;
     if (away) lv_obj_add_flag(btn_auto, LV_OBJ_FLAG_HIDDEN);   /* fully manual */
     else      lv_obj_clear_flag(btn_auto, LV_OBJ_FLAG_HIDDEN);
+    for (int k = 0; k < 2; k++) {
+        if (away) lv_obj_clear_flag(guest_tab[k], LV_OBJ_FLAG_HIDDEN);
+        else      lv_obj_add_flag(guest_tab[k], LV_OBJ_FLAG_HIDDEN);
+    }
     if (away) { rail_hide(); lv_obj_add_flag(edge_strip, LV_OBJ_FLAG_HIDDEN); }
     else        lv_obj_clear_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
     laid_out_rooms = -1;
@@ -3135,6 +3168,20 @@ static void ui_build(int screen)
     build_settings(screens[4]);
     build_games(screens[5]);
 
+    for (int k = 0; k < 2; k++) {              /* guest mode's whole menu */
+        int w = (BODY_W - CARD_GAP) / 2;
+        lv_obj_t *b = guest_tab[k] = flat_btn(scr);
+        lv_obj_set_size(b, w, GUEST_TAB_H);
+        lv_obj_set_pos(b, BODY_X + k * (w + CARD_GAP), SCR_H - PAD - GUEST_TAB_H);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(b, rail_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(2 + k));
+        lv_obj_t *l = lv_label_create(b);      /* takes its colour from the button */
+        lv_label_set_text(l, k ? LV_SYMBOL_REFRESH "  Cleaning" : LV_SYMBOL_CHARGE "  Lights");
+        lv_obj_set_style_text_font(l, &gb_b28, 0);
+        lv_obj_center(l);
+    }
+
     /* A solid pill, so it reads over whichever card it lands on. */
     lbl_toast = text(lv_layer_top(), 0, 0, "", &gb_b24, C_BG);
     lv_obj_set_style_bg_color(lbl_toast, lv_color_hex(C_TEXT), 0);
@@ -3191,6 +3238,8 @@ void ui_tick(void)
 
     struct tm t = *localtime(&now);
 
+    away_apply();                  /* the date, or the guest_mode file, changed */
+
     if (snow_day(&t) != xmas && !games_active()) ui_build(cur_screen);
     snow_show(xmas && !games_active(), theme_dark);
 
@@ -3221,6 +3270,8 @@ void ui_tick(void)
 
     if (jumped || t.tm_min != last_min) {
         last_min = t.tm_min;
+        if (away && t.tm_hour == 21 && !t.tm_min && system("python3 scripts/guest.py &"))
+            perror("guest.py");
         if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
         if (cur_screen == 4) refresh_settings(&t);
         /* A long evening of games must not hide a due dose. */
@@ -3252,7 +3303,6 @@ void ui_tick(void)
 
     if (t.tm_yday != last_yday) {            /* midnight: new day, new photo */
         last_yday = t.tm_yday;
-        away_apply();
         photo_for_today();
         refresh();
     }

@@ -22,11 +22,14 @@ copied=0
 [ -f cat_log.csv ] && { cp -f cat_log.csv "$REPO/cat_log.csv"; copied=1; }
 # The games leaderboard, which has guests' names in it: private repo only.
 [ -f scores.csv ] && { cp -f scores.csv "$REPO/scores.csv"; copied=1; }
+# What guests did in guest mode, one line per tap or switch.
+[ -f activity.csv ] && { cp -f activity.csv "$REPO/activity.csv"; copied=1; }
 # Redact the API key: the config is worth backing up, the credential is
 # not, and this repo is a remote we do not want secrets ending up in.
 [ -f cat_cfg.txt ] && {
     sed -e 's/^transit_key=.*/transit_key=<redacted>/' \
-        -e 's/^hue_key=.*/hue_key=<redacted>/' cat_cfg.txt > "$REPO/cat_cfg.txt"
+        -e 's/^hue_key=.*/hue_key=<redacted>/' \
+        -e 's/^ntfy_topic=.*/ntfy_topic=<redacted>/' cat_cfg.txt > "$REPO/cat_cfg.txt"
     copied=1
 }
 # Archives from a Reset, so a mis-tap is recoverable from the backup too.
