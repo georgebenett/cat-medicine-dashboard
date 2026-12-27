@@ -15,6 +15,8 @@ pong_tune.txt
 pong_tune.txt.tmp
 activity.csv
 guest_mode
+wifi_known.txt
+wifi_known.txt.tmp
 cat_cfg.txt
 
 # written by the timers / hue daemon, regenerated on every run

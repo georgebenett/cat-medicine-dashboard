@@ -4,7 +4,7 @@
   roborock.txt   state, rewritten every few seconds   (UI reads)
   roborock.cmd   commands, one per line, consumed      (UI writes)
 
-    clean <segment id|all> <passes 1-3> <both|vac|mop> <quiet|balanced|turbo|max>
+    clean <segment ids, comma separated|all> <passes 1-3> <both|vac|mop> <quiet|balanced|turbo|max>
                           stop whatever it is doing, then clean
     stop                  stop where it is
     dock                  stop, then go home
@@ -70,7 +70,7 @@ async def do(command, c):
         return
     if c[0] == 'clean':              # parse first: a bad line must not stop a running job
         target, passes, mode, fan = c[1], min(max(int(c[2]), 1), 3), c[3], FAN[c[4]]
-        segs = [int(seg) for _, seg in ROOMS] if target == 'all' else [int(target)]
+        segs = [int(seg) for _, seg in ROOMS] if target == 'all' else [int(s) for s in target.split(',')]
     await command.send('app_stop')
     if c[0] == 'stop':
         return

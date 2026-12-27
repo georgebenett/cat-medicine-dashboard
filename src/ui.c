@@ -37,6 +37,7 @@ LV_FONT_DECLARE(gb_pad);      /* one glyph: a gamepad */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <glob.h>
@@ -635,6 +636,9 @@ static void vac_load(void)
         } else if (!strncmp(line, "room=", 5) && n_clean < MAX_CLEAN) {
             char *n = strtok_r(line + 5, "|\n", &save), *g = strtok_r(NULL, "|\n", &save);
             if (!n || !g) continue;
+            /* Not for guests: and Clean all then has to name its rooms. */
+            if (away && (!strcasecmp(n, "Default") || !strcasecmp(n, "Guest bedroom") ||
+                         !strcasecmp(n, "Balcony"))) continue;
             snprintf(clean_room[n_clean].name, sizeof clean_room[0].name, "%s", n);
             clean_room[n_clean++].seg = atoi(g);
         }
@@ -2329,9 +2333,12 @@ static void vac_opt_cb(lv_event_t *e)
 }
 static void vac_start_cb(lv_event_t *e)
 {
-    char seg[12] = "all", line[64];
+    char seg[64] = "all", line[128];
     if (vac_target >= n_clean) { vac_cancel_cb(e); return; }
     if (vac_target >= 0) snprintf(seg, sizeof seg, "%d", clean_room[vac_target].seg);
+    else if (away)                             /* "all" would be the whole map */
+        for (int i = 0, len = 0; i < n_clean; i++)
+            len += snprintf(seg + len, sizeof seg - len, "%s%d", i ? "," : "", clean_room[i].seg);
     snprintf(line, sizeof line, "clean %s %s %s %s", seg, VAC_GRP[1].key[vac_sel[1]],
              VAC_GRP[0].key[vac_sel[0]], VAC_GRP[2].key[vac_sel[2]]);
     vac_send(line, "Starting");
@@ -3272,6 +3279,8 @@ void ui_tick(void)
         last_min = t.tm_min;
         if (away && t.tm_hour == 21 && !t.tm_min && system("python3 scripts/guest.py &"))
             perror("guest.py");
+        if (away && t.tm_min % 5 == 0 && system("python3 scripts/guest.py --wifi &"))
+            perror("guest.py --wifi");
         if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
         if (cur_screen == 4) refresh_settings(&t);
         /* A long evening of games must not hide a due dose. */

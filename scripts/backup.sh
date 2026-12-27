@@ -24,6 +24,8 @@ copied=0
 [ -f scores.csv ] && { cp -f scores.csv "$REPO/scores.csv"; copied=1; }
 # What guests did in guest mode, one line per tap or switch.
 [ -f activity.csv ] && { cp -f activity.csv "$REPO/activity.csv"; copied=1; }
+# Device names that joined the Wi-Fi, without their hardware addresses.
+[ -f wifi_known.txt ] && { cut -d, -f2- wifi_known.txt > "$REPO/wifi_devices.csv"; copied=1; }
 # Redact the API key: the config is worth backing up, the credential is
 # not, and this repo is a remote we do not want secrets ending up in.
 [ -f cat_cfg.txt ] && {

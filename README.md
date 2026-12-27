@@ -602,10 +602,14 @@ MIT. The photos of Kim are not included. Exceptions:
 ## Guest mode
 
 From 31 Dec to 6 Feb the panel shows only two tabs: the hallway and living room
-lights, and the vacuum. To try it any other day, `touch guest_mode` in the
+lights, and the vacuum (without the guest bedroom, balcony and "Default"). To try it any other day, `touch guest_mode` in the
 project folder on the Pi; `rm guest_mode` goes back. No restart needed.
 
 Taps and light switches are logged to `activity.csv` (backed up with the cat
 log). At 21:00 `scripts/guest.py` sends the counts to the
 [ntfy](https://ntfy.sh) topic in `cat_cfg.txt` (`ntfy_topic=`). Subscribe to
 that topic in the ntfy app. No message means the panel or the wifi is down.
+
+Every 5 minutes it also pings the home network and sends the name of any device
+not seen before (names come from the router; listed in `wifi_known.txt`). Tell
+your guests you log this.
