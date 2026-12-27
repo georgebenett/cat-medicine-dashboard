@@ -651,8 +651,7 @@ static void vac_load(void)
             char *n = strtok_r(line + 5, "|\n", &save), *g = strtok_r(NULL, "|\n", &save);
             if (!n || !g) continue;
             /* Not for guests: and Clean all then has to name its rooms. */
-            if (away && (!strcasecmp(n, "Default") || !strcasecmp(n, "Guest bedroom") ||
-                         !strcasecmp(n, "Balcony"))) continue;
+            if (away && !strcasecmp(n, "Guest bedroom")) continue;
             snprintf(clean_room[n_clean].name, sizeof clean_room[0].name, "%s", n);
             clean_room[n_clean++].seg = atoi(g);
         }

@@ -13,7 +13,7 @@ Needs python-roborock in a venv (see README) and one `roborock login`, which
 caches the account in ~/.roborock. Control is over the LAN, with the cloud as
 the library's own fallback. Rooms come from cat_cfg.txt:
 
-    roborock_rooms=Kitchen:17,Bedroom:20,Bathroom:23,Living room:22,...
+    roborock_rooms=Kitchen:17,Hallway:18,Bedroom:20,...
 
 Segment ids come from `roborock home --device_id ...`.
 """
@@ -25,8 +25,8 @@ from hue import cfg   # chdirs to the project root and reads cat_cfg.txt
 from roborock.cli import RoborockContext, DeviceConnectionManager
 
 ROOMS = [r.rsplit(':', 1) for r in cfg(
-    'roborock_rooms', 'Kitchen:17,Bedroom:20,Bathroom:23,Living room:22,'
-    'Guest bedroom:21,Balcony:16,Default:19').split(',')]
+    'roborock_rooms', 'Kitchen:17,Hallway:18,Bedroom:20,Bathroom:23,'
+    'Living room:22,Guest bedroom:21').split(',')]
 STATE, CMD = 'roborock.txt', 'roborock.cmd'
 EVERY = 5.0
 FAN = {'quiet': 101, 'balanced': 102, 'turbo': 103, 'max': 104}
@@ -80,10 +80,8 @@ async def do(command, c):
         return
     await command.send('set_custom_mode', [FAN_OFF if mode == 'mop' else fan])
     await command.send('set_water_box_custom_mode', [WATER_OFF if mode == 'vac' else WATER_ON])
-    if target == 'all' and passes == 1:
-        await command.send('app_start')      # the whole map, named rooms or not
-    else:
-        await command.send('app_segment_clean', [{'segments': segs, 'repeat': passes}])
+    # Never app_start: "all" means the listed rooms, not the whole map.
+    await command.send('app_segment_clean', [{'segments': segs, 'repeat': passes}])
 
 
 async def run(dev):
