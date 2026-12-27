@@ -50,6 +50,32 @@ int main(void)
     }
     for (int i = 0; i < N_PE; i++) assert(seen[i]);
 
+    /* Hearing ahead: nothing is missed or told twice, and most hits come early. */
+    int real[N_PE] = { 0 }, told[N_PE] = { 0 }, early = 0, hits = 0, walls = 0, wall_early = 0;
+    for (int m = 0; m < 200; m++) {
+        pong_t g;
+        pong_ears_t e = { .n = 0 };
+        unsigned s = m;
+        pong_init(&g, 1, m);
+        for (int over = 0; !over; ) {
+            unsigned h[2] = { bot(&g, 0, &s), 0 }, t[2] = { rand_r(&s) % 40 ? 0 : P_A, 0 };
+            pong_heard_t out[16];
+            int rally;
+            over = pong_step(&g, h, t, 1000 / 60.0f);
+            for (int i = 0; i < g.n_ev; i++) real[g.ev[i].type]++;
+            for (int i = pong_hear(&e, &g, 1000 / 60.0f, 270, out, &rally); i-- > 0; ) {
+                told[out[i].type]++;
+                if (out[i].type == PE_WALL) { walls++; wall_early += out[i].t > 200; }
+                if (out[i].type == PE_HIT || out[i].type == PE_SAVE) { hits++; early += out[i].t > 200; }
+            }
+        }
+    }
+    int returns = real[PE_HIT] + real[PE_SAVE] + real[PE_SMASH] + real[PE_SUPER];
+    printf("ahead: %d hits, %d told, %d%% on time; walls %d, told %d, %d%%; goals %d, told %d; smashes %d, told %d\n", returns, hits, early * 100 / hits,
+           real[PE_WALL], told[PE_WALL], wall_early * 100 / walls, real[PE_GOAL], told[PE_GOAL], real[PE_SMASH], told[PE_SMASH]);
+    assert(told[PE_GOAL] > real[PE_GOAL] * 0.85f && told[PE_GOAL] < real[PE_GOAL] * 1.05f);
+    assert(early > hits * 0.8f && hits < returns * 1.15f);
+
     pong_t g = { .p = { { .pts = 6 }, { .pts = 6 } } };
     assert(pong_match_point(&g) == -1);              /* 7-6 is not two clear */
     g.p[1].pts = 7;

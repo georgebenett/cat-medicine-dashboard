@@ -2,11 +2,12 @@
  * speaker connected last (bluez-alsa). Silence is sent between the sounds:
  * a Bluetooth speaker takes a second to wake, far too late for a hit.
  *
- * The buffers here are short (about 100 ms). The speaker adds its own delay,
- * often 100-200 ms, and nothing on this side can take that away. */
+ * The speaker adds a delay of its own, often 200 ms, and nothing on this side
+ * can take that away. It does say how long, so sound_lead() tells the game how
+ * far ahead to play. The buffers here are as short as they go: OWN_MS. */
 #ifdef __linux__
 #define _GNU_SOURCE
-#include "sound_mix.h"
+#include "synth.h"
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -15,20 +16,35 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#define BLOCK (S_RATE / 100)                      /* 10 ms */
+#define OWN_MS 65                                 /* aplay 40, the pipe 23, a bit of the mixer */
 #define QUEUE 32
 static struct { int id; float pan, pitch; } queue[QUEUE];
 static atomic_uint put_at, got_at;                /* no lock: the game must never wait for the mixer */
-static atomic_int  want, hello;
+static atomic_int  want, hello, track = -1, lead;
+int sound_sync;
+
+/* What the speaker says of itself, through bluez-alsa: "Delay: 202.8 ms". Takes
+ * a moment, so it is asked for before the stream starts, not during. */
+static int speaker_ms(void)
+{
+    float ms = 0;
+    FILE *f = popen("bluealsa-cli -v list-pcms 2>/dev/null | sed -n 's/^Delay: //p'", "r");
+    if (f) { if (fscanf(f, "%f", &ms) != 1) ms = 0; pclose(f); }
+    return ms > 20 && ms < 600 ? ms : 200;
+}
 
 static void *run(void *arg)
 {
     (void)arg;
-    static voice_t voice[S_VOICES];
+    static synth_t syn;
+    synth_init(&syn);
+    /* Ahead of everything but the kernel, aplay too, or short buffers run dry. */
+    struct sched_param rt = { .sched_priority = 5 };
+    if (pthread_setschedparam(pthread_self(), SCHED_RR, &rt)) fprintf(stderr, "sound: no realtime\n");
     char cmd[200];
     const char *dev = getenv("CAT_SOUND");        /* e.g. plughw:Headphones for a cable */
     snprintf(cmd, sizeof cmd, "exec aplay -q -D '%s' -t raw -f S16_LE -c 2 -r %d "
-             "--period-time=20000 --buffer-time=80000 2>/dev/null", dev ? dev : "bluealsa", S_RATE);
+             "--period-time=10000 --buffer-time=40000 2>/dev/null", dev ? dev : "bluealsa", S_RATE);
     /* aplay quitting is how we learn the speaker went: an error here, not the end of the app. */
     sigset_t pipe_sig;
     sigemptyset(&pipe_sig);
@@ -37,19 +53,23 @@ static void *run(void *arg)
 
     for (;;) {
         if (!want) { usleep(200000); continue; }
+        int delay = OWN_MS + (dev ? 0 : speaker_ms());
         FILE *p = popen(cmd, "w");
         if (p) fcntl(fileno(p), F_SETPIPE_SZ, 4096);
         for (int blocks = 0; p && want; blocks++) {
-            int16_t out[2 * BLOCK];
+            int16_t out[2 * S_FRAMES];
             for (; got_at != put_at; got_at++)
-                voice_start(voice, queue[got_at % QUEUE].id, queue[got_at % QUEUE].pan, queue[got_at % QUEUE].pitch);
-            if (blocks >= 50 && atomic_exchange(&hello, 0)) voice_start(voice, S_HELLO, 0, 1);     /* it does play */
-            voices_mix(voice, out, BLOCK);
+                synth_fx(&syn, queue[got_at % QUEUE].id, queue[got_at % QUEUE].pan, queue[got_at % QUEUE].pitch);
+            if (blocks >= 50 && atomic_exchange(&hello, 0)) synth_fx(&syn, S_HELLO, 0, 1);     /* it does play */
+            if (blocks == 30) lead = delay;
+            syn.level = track;
+            synth_mix(&syn, out);
             if (fwrite(out, sizeof out, 1, p) != 1 || fflush(p)) break;
         }
+        lead = 0;
         if (p) pclose(p);
         for (int i = 0; i < 15 && want; i++) usleep(200000);      /* no speaker: look again in 3 s */
-        memset(voice, 0, sizeof voice);
+        synth_init(&syn);
         got_at = (unsigned)put_at;                /* what was missed stays missed */
     }
     return NULL;
@@ -73,5 +93,7 @@ void sound_play(int id, float pan, float pitch)
     queue[at % QUEUE].pitch = pitch;
     put_at = at + 1;
 }
+void sound_track(int level) { track = level; }
 void sound_hello(void) { hello = 1; }
+int  sound_lead(void) { int ms = lead; return ms ? ms + sound_sync > 0 ? ms + sound_sync : 1 : 0; }
 #endif

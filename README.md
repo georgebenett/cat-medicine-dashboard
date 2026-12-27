@@ -211,6 +211,7 @@ transit_start=08:00    departure board window
 transit_end=09:30
 hue_bridge=            Hue bridge IP - not in the UI
 hue_key=               bridge application key, from ./scripts/hue.py --pair
+sound_sync=0           ms the games play earlier than the speaker says
 hue_auto=0             daylight curve - the button on the Lights screen
 hue_auto_room=Hallway  which room it steers
 hue_auto_from=07:00    window; outside it the room is yours
@@ -309,9 +310,14 @@ plug the pad into the Pi, run `sudo python3 scripts/pair-usb.py` and follow it.
 **Sound** plays on a Bluetooth speaker. Hold the speaker's Bluetooth button until
 it blinks, open *Games > Speaker* and tap its name; a chime says it works. It is
 remembered: later, switch it on, and if it does not connect by itself, tap it
-there again. Pong has its own sounds; the countdown and the result sound in every
-game. A Bluetooth speaker always plays a little late (0.1-0.3 s). For none of that,
-use a cable: `CAT_SOUND=plughw:Headphones` in `lvglapp.service`.
+there again. The countdown and the result sound in every game. Pong has more, and a
+backing track that gets wilder with the rally and after a smash.
+
+A Bluetooth speaker plays about 0.3 s late, so Pong plays ahead: it works out what
+the ball is about to do and sends the sound early. Wall and paddle land on time; a
+smash follows the hit by a moment, as the button comes last, and a ball only just
+missed may still knock. If your speaker is off, *Games > Speaker* has *Earlier* and
+*Later*. A cable is another way out: `CAT_SOUND=plughw:Headphones` in `lvglapp.service`.
 
 A or Start opens the games from any screen, Start pauses, Select leaves.
 A due dose still shows during a game, once a minute. *How to play* on a game's
@@ -344,7 +350,8 @@ it has your guests' names in it.
 - The main loop runs once per refresh of the panel (60 Hz), and every
   animation moves with it. A frame that takes over 16 ms misses its turn.
 - `src/sound.c` makes the sounds in its own thread and hands them to `aplay` and
-  bluez-alsa (`deploy.sh` installs it); the notes are in `src/sound_mix.h`.
+  bluez-alsa (`deploy.sh` installs it); `src/synth.h` is the instrument, the
+  effects and the track.
   `scripts/speaker.sh` searches, pairs and connects.
 - `src/pong_core.c` is Pong's rules and `src/scores.h` the leaderboard's file.
   Neither knows about LVGL, so `make test` plays 300 matches.

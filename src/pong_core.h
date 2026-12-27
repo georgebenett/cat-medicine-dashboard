@@ -44,4 +44,9 @@ static inline float frame_ms(int dt)
     return whole > 0 && dt - whole < 2 && whole - dt < 2 ? whole : dt;
 }
 int  pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], float dt);   /* 1 = over */
+/* Sound for a speaker that plays `lead` ms late: what will be heard is what the
+ * game is about to do. Runs the match ahead and reports each thing once. */
+typedef struct { int type, p; float x, t; } pong_heard_t;                /* t: ms from now */
+typedef struct { pong_heard_t said[32]; int n; } pong_ears_t;
+int  pong_hear(pong_ears_t *e, const pong_t *g, float dt, float lead, pong_heard_t out[16], int *rally);
 int  pong_match_point(const pong_t *g);               /* player one point from winning, or -1 */

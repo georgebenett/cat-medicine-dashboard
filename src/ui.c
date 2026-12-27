@@ -254,6 +254,7 @@ static void cfg_load(void)
         else if (!strcmp(k, "dim_pct"))    { int p = atoi(v); if (p >= 5 && p <= 60) dim_pct = p; }
         else if (!strcmp(k, "backlight"))  { int b = atoi(v); if (b >= 5 && b <= 100) backlight_pct = b; }
         else if (!strcmp(k, "bl_auto"))    bl_auto = atoi(v);
+        else if (!strcmp(k, "sound_sync")) { int m = atoi(v); if (m >= -300 && m <= 300) sound_sync = m; }
         else if (!strcmp(k, "lat"))        snprintf(cfg_lat, sizeof cfg_lat, "%s", v);
         else if (!strcmp(k, "lon"))        snprintf(cfg_lon, sizeof cfg_lon, "%s", v);
         else if (!strcmp(k, "hue_auto"))     hue_auto = atoi(v);
@@ -283,7 +284,7 @@ static int cfg_owned(const char *k)
         "reminder", "reminder_h", "reminder_m", "lat", "lon",
         "transit_key", "transit_from", "transit_to",
         "transit_start", "transit_end", "transit_lead", "rain_pct",
-        "hue_auto", "bl_auto", "theme",
+        "hue_auto", "bl_auto", "theme", "sound_sync",
     };
     for (unsigned i = 0; i < sizeof owned / sizeof owned[0]; i++)
         if (!strcmp(k, owned[i])) return 1;
@@ -323,13 +324,13 @@ static void cfg_save(void)
                "reminder=%d\nreminder_h=%d\nreminder_m=%d\nlat=%s\nlon=%s\n"
                "transit_key=%s\ntransit_from=%s\ntransit_to=%s\n"
                "transit_start=%02d:%02d\ntransit_end=%02d:%02d\ntransit_lead=%d\n"
-               "rain_pct=%d\nhue_auto=%d\nbl_auto=%d\ntheme=%s\n%s",
+               "rain_pct=%d\nhue_auto=%d\nbl_auto=%d\ntheme=%s\nsound_sync=%d\n%s",
             med_mask, cat_name, quiet_from, quiet_to, dim_pct, backlight_pct,
             reminder_on, reminder_h, reminder_m, cfg_lat, cfg_lon,
             cfg_tkey, cfg_tfrom, cfg_tto,
             transit_start / 60, transit_start % 60,
             transit_end / 60, transit_end % 60, transit_lead, rain_pct,
-            hue_auto, bl_auto, theme_dark ? "dark" : "light", keep);
+            hue_auto, bl_auto, theme_dark ? "dark" : "light", sound_sync, keep);
     fclose(f);
 }
 
@@ -842,7 +843,7 @@ static int  cal_y, cal_m;                                /* month the calendar s
 static lv_obj_t *rail_items[N_SCREENS], *rail_pill;
 static lv_obj_t *game_card[N_GAMES], *pad_dot[PADS], *lbl_pad[PADS], *lbl_pair;
 static int       game_pick;
-static lv_obj_t *spk_page, *spk_row[5], *spk_state[5], *spk_hint, *lbl_spk;
+static lv_obj_t *spk_page, *spk_row[5], *spk_state[5], *spk_hint, *lbl_spk, *lbl_sync;
 static time_t    pair_until;
 #define RAIL_ITEM_Y(i) (20 + (i) * 80)
 
@@ -2456,7 +2457,7 @@ static void pair_cb(lv_event_t *e)
 /* --- the speaker page, over the games menu ---------------------------
  * scripts/speaker.sh does the Bluetooth, which takes seconds; this follows
  * its file and leaves it orders in another. */
-#define SPK_ROWS 5
+#define SPK_ROWS 4
 #define SPK_H    96
 static struct { char mac[18], state[12], name[40]; } spk[SPK_ROWS];
 static char spk_try[18];                 /* asked to connect, answer still to come */
@@ -2491,6 +2492,12 @@ static void spk_close(void)
     lv_obj_add_flag(spk_page, LV_OBJ_FLAG_HIDDEN);
     spk_send("stop", "");                /* searching makes the controllers lag */
 }
+static void spk_sync_cb(lv_event_t *e)
+{
+    sound_sync = LV_CLAMP(-300, sound_sync + (int)(intptr_t)lv_event_get_user_data(e), 300);
+    cfg_save();
+    refresh_speaker();
+}
 static void spk_close_cb(lv_event_t *e) { (void)e; spk_close(); }
 static void spk_row_cb(lv_event_t *e)
 {
@@ -2507,6 +2514,8 @@ static void refresh_speaker(void)
     char line[120], word[12] = "", mac[18] = "";
     int n = 0;
     if (lv_obj_has_flag(spk_page, LV_OBJ_FLAG_HIDDEN)) return;
+    if (sound_sync) lv_label_set_text_fmt(lbl_sync, "Sound timing: %d ms %s", abs(sound_sync), sound_sync > 0 ? "earlier" : "later");
+    else            lv_label_set_text(lbl_sync, "Sound timing: automatic");
     FILE *f = fopen("speaker.txt", "r");
     if (f && fgets(line, sizeof line, f)) sscanf(line, "%11s %17s", word, mac);
     while (f && n < SPK_ROWS && fgets(line, sizeof line, f))
@@ -2557,6 +2566,12 @@ static void build_speaker(lv_obj_t *s)
         lv_obj_align(spk_state[i], LV_ALIGN_RIGHT_MID, -32, 0);
         lv_obj_add_flag(spk_row[i], LV_OBJ_FLAG_HIDDEN);
     }
+    /* The speaker says how late it plays, but not every one says it right. */
+    lv_obj_t *sync = card(spk_page, 0, BODY_H - 96, BODY_W, 96);
+    lbl_sync = text(sync, 32, 12, "", &gb_b28, C_TEXT);
+    text(sync, 32, 54, "If the ball is heard after it hits, tap Earlier.", &gb_r24, C_TEXT2);
+    lv_obj_align(vac_button(sync, 0, 0, 200, 72, C_BORDER_ST, "Earlier", spk_sync_cb, 25, NULL), LV_ALIGN_RIGHT_MID, -12, 0);
+    lv_obj_align(vac_button(sync, 0, 0, 200, 72, C_BORDER_ST, "Later", spk_sync_cb, -25, NULL), LV_ALIGN_RIGHT_MID, -224, 0);
     spk_hint = text(spk_page, 0, 0, "Put the speaker in pairing mode:\nhold its Bluetooth button until it blinks.", &gb_b28, C_TEXT2);
     lv_obj_set_style_text_align(spk_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(spk_hint, LV_ALIGN_CENTER, 0, 40);

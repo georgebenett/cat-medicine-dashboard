@@ -241,3 +241,77 @@ int pong_step(pong_t *g, const unsigned held[2], const unsigned taps[2], float d
     }
     return 0;
 }
+
+/* --- hearing ahead --------------------------------------------------- */
+#define SURE 0.35f                /* px per ms a player is trusted to still move to reach the ball */
+
+/* 1 = not reported before. A hit already heard as plain may turn out a smash:
+ * the button comes last. Then the smash is heard on top. */
+static int hear(pong_ears_t *e, int type, int p, float x, float t, pong_heard_t *out)
+{
+    int hit = type == PE_HIT || type == PE_SAVE || type == PE_SMASH || type == PE_SUPER, big = type == PE_SMASH || type == PE_SUPER;
+    for (int i = 0; i < e->n; i++) {
+        pong_heard_t *s = &e->said[i];
+        int s_big = s->type == PE_SMASH || s->type == PE_SUPER, s_hit = s_big || s->type == PE_HIT || s->type == PE_SAVE;
+        if (s->p != p || (hit ? !s_hit : s->type != type) || fabsf(s->t - t) > 160 || fabsf(s->x - x) > 200) continue;
+        s->t = t;
+        s->x = x;
+        if (!big || s_big) return 0;
+        s->type = type;
+        *out = *s;
+        return 1;
+    }
+    if (e->n == (int)(sizeof e->said / sizeof *e->said)) memmove(e->said, e->said + 1, --e->n * sizeof *e->said);
+    *out = e->said[e->n++] = (pong_heard_t){ type, p, x, t };
+    return 1;
+}
+
+/* Each paddle of the copy goes to where its ball will arrive. */
+static float chase(const pong_t *g, int p)
+{
+    const pball_t *t = NULL;
+    float left = 0;
+    for (int i = 0; i < PONG_BALLS; i++) {
+        const pball_t *b = &g->b[i];
+        if (!b->on || (b->vx > 0) != p) continue;
+        float ms = (p ? PONG_W - PONG_FACE - PONG_R - b->x : b->x - PONG_FACE - PONG_R) / fabsf(b->vx);
+        if (ms >= 0 && (!t || ms < left)) { t = b; left = ms; }
+    }
+    if (!t) return 0;
+    float lo = PONG_R, hi = PONG_H - PONG_R, y = fmodf(t->y + t->vy * left - lo, 2 * (hi - lo));
+    if (y < 0) y += 2 * (hi - lo);
+    if (y > hi - lo) y = 2 * (hi - lo) - y;                  /* off the walls */
+    float off = y + lo - g->p[p].y - g->p[p].h / 2;
+    return off > g->p[p].h / 2 - 4 ? 1 : off < 4 - g->p[p].h / 2 ? -1 : 0;
+}
+
+int pong_hear(pong_ears_t *e, const pong_t *g, float dt, float lead, pong_heard_t out[16], int *rally)
+{
+    int n = 0, k = 0;
+    for (int i = 0; i < e->n; i++)
+        if ((e->said[i].t -= dt) > -250) e->said[k++] = e->said[i];
+    e->n = k;
+    *rally = g->rally;
+    for (int i = 0; i < g->n_ev && n < 16; i++) n += hear(e, g->ev[i].type, g->ev[i].p, g->ev[i].x, 0, &out[n]);
+
+    static const unsigned none[2];
+    pong_t c = *g;
+    c.cpu = 0;
+    c.orb_ms += lead;                                        /* no new orbs: that is chance */
+    for (float t = 0; t < lead; ) {
+        for (int p = 0; p < 2; p++) c.p[p].tilt = chase(&c, p);
+        int over = pong_step(&c, none, none, 1000 / 60.0f);
+        t += 1000 / 60.0f;
+        for (int i = 0; i < c.n_ev; i++) {
+            int type = c.ev[i].type, p = c.ev[i].p;
+            if (type == PE_HIT || type == PE_SAVE || type == PE_SMASH || type == PE_SUPER) {
+                float went = c.p[p].y - g->p[p].y, v = g->p[p].v;
+                if (fabsf(went) > 12 + SURE * t && !(fabsf(v) > 0.25f && (v > 0) == (went > 0))) return n;       /* may well miss: wait and see */
+            }
+            if (n < 16 && hear(e, type, p, c.ev[i].x, t, &out[n])) { *rally = c.rally; n++; }
+            if (type == PE_GOAL) return n;                   /* even at full speed nobody gets there */
+        }
+        if (over) return n;
+    }
+    return n;
+}

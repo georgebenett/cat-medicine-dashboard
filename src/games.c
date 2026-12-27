@@ -352,6 +352,8 @@ static int pop_ms[2], pop_was[2], hurt_ms[2], hurt_on[2];         /* a score lig
 static int kmh;
 static float lunge[2], bar[2];       /* as drawn: they glide to where the game has them */
 static uint32_t mid_col;
+static pong_ears_t ears;
+static int heat_ms;                  /* the track stays excited after a smash */
 
 static void circle_dirty(int x, int y, int r) { dirty(x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3); }
 
@@ -478,6 +480,7 @@ static void pong_start(void)
     for (int i = 0; i < PONG_BALLS; i++) for (int k = 0; k < TRAIL; k++) trail[i][k].x = -999;
     memset(dots, 0, sizeof dots);
     memset(ring, 0, sizeof ring);
+    ears.n = heat_ms = 0;
     call_ms = kmh = pop_ms[0] = pop_ms[1] = pop_was[0] = pop_was[1] = hurt_ms[0] = hurt_ms[1] = hurt_on[0] = hurt_on[1] = 0;
     mid_col = middle_col();
     lunge[0] = lunge[1] = bar[0] = bar[1] = 0;
@@ -493,10 +496,6 @@ static void pong_show_events(void)
     for (int i = 0; i < pg.n_ev; i++) {
         int p = pg.ev[i].p;
         float x = pg.ev[i].x, y = pg.ev[i].y;
-        static const int SND[N_PE] = { [PE_HIT] = S_HIT, [PE_SMASH] = S_SMASH, [PE_SAVE] = S_SAVE, [PE_GOAL] = S_GOAL, [PE_ORB] = S_ORB,
-                                       [PE_BLOCK] = S_BLOCK, [PE_WALL] = S_WALL, [PE_SUPER] = S_SUPER, [PE_READY] = S_READY };
-        /* From the side it happened on, and a plain hit climbs with the rally. */
-        sound_play(SND[pg.ev[i].type], (x / 640 - 1) * 0.6f, pg.ev[i].type == PE_HIT ? 1 + 0.03f * LV_MIN(pg.rally, 20) : 1);
         switch (pg.ev[i].type) {
         case PE_HIT:
             burst(x, y, 4, 0.25f, P_COL[p]);
@@ -551,6 +550,28 @@ static void pong_show_events(void)
     }
 }
 
+/* What is about to happen, played now: the speaker is that far behind. */
+static void pong_sounds(float dt)
+{
+    static const int SND[N_PE] = { [PE_HIT] = S_HIT, [PE_SMASH] = S_SMASH, [PE_SAVE] = S_SAVE, [PE_GOAL] = S_GOAL, [PE_ORB] = S_ORB,
+                                   [PE_BLOCK] = S_BLOCK, [PE_WALL] = S_WALL, [PE_SUPER] = S_SUPER, [PE_READY] = S_READY };
+    static const float UP[] = { 1, 1.189f, 1.335f, 1.498f, 1.782f, 2 };      /* A C D E G A: plain hits climb with the rally */
+    pong_heard_t ev[16];
+    int rally, n = pong_hear(&ears, &pg, dt, sound_lead(), ev, &rally);
+    heat_ms = LV_MAX(heat_ms - (int)dt, 0);
+    for (int i = 0; i < n; i++) {
+        sound_play(SND[ev[i].type], (ev[i].x / 640 - 1) * 0.6f, ev[i].type == PE_HIT ? UP[LV_MIN(rally / 3, 5)] : 1);
+        if (ev[i].type == PE_SMASH) heat_ms = LV_MAX(heat_ms, 3500);
+        if (ev[i].type == PE_SUPER) heat_ms = 7000;
+        if (ev[i].type == PE_GOAL)  heat_ms = 0;
+    }
+    /* The longer the rally the wilder, a step more after a smash; never calm at match point. */
+    int lv = rally >= 16 ? 4 : rally >= 11 ? 3 : rally >= 6 ? 2 : rally >= 3 ? 1 : 0;
+    lv += heat_ms > 3500 ? 2 : heat_ms > 0;
+    if (pong_match_point(&pg) >= 0) lv = LV_MAX(lv, 2);
+    sound_track(LV_MIN(lv, 4));
+}
+
 static void rackets_move(float dt)
 {
     for (int p = 0; p < 2; p++) {
@@ -576,6 +597,7 @@ static int pong_play(float dt)
     for (int p = 0; p < np; p++) pg.p[p].tilt = stick_speed(pads_tilt(p));
     int over = pong_step(&pg, h, t, dt);
     pong_show_events();
+    pong_sounds(dt);
     dots_step(dt);
     if (pg.n_ev) speed_read();
     if (middle_col() != mid_col) {
@@ -1062,7 +1084,12 @@ static void panel_open(const char *title, uint32_t col, const char *sub, const c
     lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
 }
 
-static void set_state(int s) { state = s; state_ms = 0; }
+static void set_state(int s)
+{
+    state = s;
+    state_ms = 0;
+    if (s != PLAY) sound_track(-1);
+}
 static void round_start(void)
 {
     panel_close();
@@ -1258,6 +1285,7 @@ void games_rules(lv_obj_t *parent, int which)
 void games_stop(void)
 {
     if (!arena) return;
+    sound_track(-1);
     if (state == SIGN) sign_store();                 /* left early: keep what was signed */
     lv_obj_del_async(arena);                         /* often called from its own button */
     lv_obj_add_flag(arena, LV_OBJ_FLAG_HIDDEN);
@@ -1302,14 +1330,17 @@ void games_tick(void)
 
     if (state == COUNT) {
         static const char *N[] = { "3", "2", "1" };
-        if (state_ms < 1800) {
-            if (state_ms == dt || state_ms / 600 != (state_ms - dt) / 600) sound_play(S_COUNT, 0, 1);
-            put(lbl_count, N[state_ms / 600]);
+        /* The beeps first, the numbers when they are heard. */
+        int lead = sound_lead(), at = state_ms - lead;
+        if ((state_ms == dt || state_ms / 600 != (state_ms - dt) / 600) && state_ms < 2400) sound_play(state_ms < 1800 ? S_COUNT : S_GO, 0, 1);
+        if (state_ms >= 1800 && game == G_PONG) sound_track(0);
+        if (at < 0) return;
+        if (at < 1800) {
+            put(lbl_count, N[at / 600]);
             lv_obj_clear_flag(lbl_count, LV_OBJ_FLAG_HIDDEN);
             return;
         }
         lv_obj_add_flag(lbl_count, LV_OBJ_FLAG_HIDDEN);
-        sound_play(S_GO, 0, 1);
         for (int p = 0; p < PADS; p++) pads_taps(p);
         set_state(PLAY);
     }
