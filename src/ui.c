@@ -99,7 +99,9 @@ static int theme_dark;
  * week strip. */
 #define CARD_GAP  16
 #define GUEST_TAB_H 80
-#define GUEST_H   (BODY_H - GUEST_TAB_H - CARD_GAP)   /* what is left above the tabs */
+#define GUEST_HEAD_H 112                               /* time and weather, on top */
+#define GUEST_Y   (GUEST_HEAD_H + CARD_GAP)
+#define GUEST_H   (BODY_H - GUEST_Y - GUEST_TAB_H - CARD_GAP)   /* what is left between them */
 /* The stack sums to exactly BODY_H - change one and change another. The
  * clock takes the space: at arm's length across a room the time is the
  * thing being read, and 40px was not carrying that far. */
@@ -895,7 +897,7 @@ typedef struct { lv_obj_t *cell, *num, *dots, *dot[2]; } daycell_t;
 
 static lv_obj_t *lbl_home_day, *lbl_status, *week_wd[7];
 static lv_obj_t *lbl_week_no, *lbl_home_clock, *pop_event;
-static lv_obj_t *guest_tab[2];
+static lv_obj_t *guest_tab[2], *guest_head, *guest_lbl[6], *guest_wx;
 static lv_obj_t *lbl_home_date, *wx_img, *lbl_wx_temp, *lbl_wx_desc, *lbl_wx_hilo, *lbl_wx_rain;
 static lv_obj_t *card_vac, *lbl_vac[4];
 static lv_obj_t *card_week, *card_transit, *lbl_trip[SHOW_TRIPS];
@@ -2331,6 +2333,7 @@ static void vac_open(int target)
     lv_label_set_text(lbl_vac_sheet, title);
     vac_sheet_paint();
     lv_obj_clear_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(vac_sheet);
 }
 
 static void vac_room_cb(lv_event_t *e)
@@ -2409,7 +2412,7 @@ static void build_clean(lv_obj_t *s)
     /* Covers the screen so a stray tap cannot start another room; tapping
      * outside the card cancels. */
     const int CW = 900, CH = 560, CP = 24;
-    vac_sheet = box(s, 0, 0, BODY_W, BODY_H, C_BG, 0);
+    vac_sheet = box(lv_scr_act(), BODY_X, PAD, BODY_W, BODY_H, C_BG, 0);   /* over the guest header and tabs too */
     lv_obj_add_flag(vac_sheet, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(vac_sheet, vac_cancel_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *card = box(vac_sheet, (BODY_W - CW) / 2, (BODY_H - CH) / 2, CW, CH, C_SURF1, 24);
@@ -2890,6 +2893,21 @@ static long vac_left(void)
     return (long)difftime(mktime(&go), time(NULL));
 }
 
+/* The guest header repeats what refresh_home just put on Today's cards. */
+static void refresh_guest_head(void)
+{
+    lv_obj_t *from[6] = { lbl_home_clock, lbl_home_day, lbl_home_date,
+                          lbl_wx_temp, lbl_wx_desc, lbl_wx_hilo };
+    for (int i = 0; i < 6; i++) {
+        lv_label_set_text(guest_lbl[i], lv_label_get_text(from[i]));
+        lv_obj_set_style_text_color(guest_lbl[i], lv_obj_get_style_text_color(from[i], 0), 0);
+    }
+    if (wx_code < 0) { lv_obj_add_flag(guest_wx, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_clear_flag(guest_wx, LV_OBJ_FLAG_HIDDEN);
+    lv_img_set_src(guest_wx, wx_icon_file(wx_code));
+    lv_obj_set_style_img_opa(guest_wx, lv_obj_get_style_img_opa(wx_img, 0), 0);
+}
+
 static void refresh_home(const struct tm *t, long today)
 {
     int is_med_day = (med_mask >> t->tm_wday) & 1;
@@ -2967,6 +2985,7 @@ static void refresh_home(const struct tm *t, long today)
         lv_obj_set_style_text_color(lbl_wx_desc,
                                     lv_color_hex(stale ? C_MUTED : C_TEXT), 0);
     }
+    refresh_guest_head();
 
     for (int i = 0; i < 7; i++) {
         long dn = mon + i;
@@ -3110,7 +3129,10 @@ static void away_apply(void)
     for (int k = 0; k < 2; k++) {
         if (away) lv_obj_clear_flag(guest_tab[k], LV_OBJ_FLAG_HIDDEN);
         else      lv_obj_add_flag(guest_tab[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_y(screens[2 + k], PAD + (away ? GUEST_Y : 0));   /* below the header */
     }
+    if (away) lv_obj_clear_flag(guest_head, LV_OBJ_FLAG_HIDDEN);
+    else      lv_obj_add_flag(guest_head, LV_OBJ_FLAG_HIDDEN);
     if (away) { rail_hide(); lv_obj_add_flag(edge_strip, LV_OBJ_FLAG_HIDDEN); }
     else        lv_obj_clear_flag(edge_strip, LV_OBJ_FLAG_HIDDEN);
     laid_out_rooms = -1;
@@ -3189,6 +3211,19 @@ static void ui_build(int screen)
     build_clean(screens[3]);
     build_settings(screens[4]);
     build_games(screens[5]);
+
+    guest_head = card(scr, BODY_X, PAD, BODY_W, GUEST_HEAD_H);
+    lv_obj_add_flag(guest_head, LV_OBJ_FLAG_HIDDEN);
+    static const int GX[6] = { 32, 310, 310, 660, 980, 980 }, GY[6] = { 0, -18, 20, 0, -18, 20 };
+    for (int i = 0; i < 6; i++) {              /* time, day, date, temperature, sky, high/low */
+        guest_lbl[i] = text(guest_head, 0, 0, "", i % 3 == 0 ? &gb_num120 : i % 3 == 1 ? &gb_b32 : &gb_r24, C_TEXT);
+        lv_obj_align(guest_lbl[i], LV_ALIGN_LEFT_MID, GX[i], GY[i]);
+    }
+    guest_wx = lv_img_create(guest_head);
+    lv_obj_set_style_img_recolor(guest_wx, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_img_recolor_opa(guest_wx, LV_OPA_COVER, 0);
+    lv_img_set_zoom(guest_wx, 320);
+    lv_obj_align(guest_wx, LV_ALIGN_LEFT_MID, 870, 0);
 
     for (int k = 0; k < 2; k++) {              /* guest mode's whole menu */
         int w = (BODY_W - CARD_GAP) / 2;
@@ -3296,7 +3331,7 @@ void ui_tick(void)
             perror("guest.py");
         if (away && system("nice python3 scripts/guest.py --wifi &"))
             perror("guest.py --wifi");
-        if (cur_screen == 0) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
+        if (cur_screen == 0 || away) refresh_home(&t, sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday));
         if (cur_screen == 4) refresh_settings(&t);
         /* A long evening of games must not hide a due dose. */
         long today = sched_day_num(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);

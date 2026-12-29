@@ -601,7 +601,7 @@ MIT. The photos of Kim are not included. Exceptions:
 
 ## Guest mode
 
-From 31 Dec to 6 Feb the panel shows only two tabs: the hallway and living room
+From 31 Dec to 6 Feb the panel shows the time and weather above only two tabs: the hallway and living room
 lights, and the vacuum (without the guest bedroom). To try it any other day, `touch guest_mode` in the
 project folder on the Pi; `rm guest_mode` goes back. No restart needed.
 
